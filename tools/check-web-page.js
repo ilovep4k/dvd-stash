@@ -1,0 +1,312 @@
+#!/usr/bin/env node
+//
+// Check the remote viewer's page without a browser.
+//
+//   node tools/check-web-page.js [path/to/library.json]
+//
+// The page is ~34 KB of JavaScript living inside a Swift string literal in
+// LibraryServer.swift. There is no build step, no bundler and no type checker
+// between writing it and a phone loading it, and it has already been killed
+// outright once by a single word — `blur` resolving to window.blur(), which
+// threw and silently took the rest of the script with it. Nothing about that
+// failure is visible from Swift: the app builds, the server serves, and the
+// page is simply blank.
+//
+// So this is the missing compiler. It extracts the script, parses it, checks
+// that every element it looks up is one something actually produces, and then
+// RENDERS every project through a DOM stub — because "parses" and "draws the
+// thing" are different claims, and only the second one is the feature.
+//
+// Pass a real /library payload to render against the whole library:
+//   curl -s "http://<mac>:8971/library?token=<token>" > /tmp/lib.json
+// Without one it uses the fixtures below, which are the shapes that break:
+// everything present, and nothing present.
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const SWIFT = path.join(__dirname, '..', 'DVDtoMP4', 'DVDtoMP4', 'Services', 'LibraryServer.swift');
+let failures = 0;
+const check = (ok, label) => {
+  console.log((ok ? '  ok   ' : '  MISS ') + label);
+  if (!ok) failures++;
+};
+
+const src = fs.readFileSync(SWIFT, 'utf8');
+const js = (src.match(/<script>([\s\S]*?)<\/script>/) || [])[1];
+if (!js) { console.error('No <script> block found in ' + SWIFT); process.exit(2); }
+console.log(`page: ${js.length} chars of JS from ${path.basename(SWIFT)}\n`);
+
+// ---- 1. It parses ----
+try { new vm.Script(js); check(true, 'JavaScript parses'); }
+catch (e) { check(false, 'JavaScript parses — ' + e.message); process.exit(1); }
+
+// ---- 2. Every el('x') names something that exists ----
+// Ids come from the static HTML *and* from markup the script builds itself,
+// so both halves of the file count as producers.
+const produced = new Set([...src.matchAll(/id="([\w-]+)"/g)].map(m => m[1]));
+const looked = new Set([
+  ...js.matchAll(/el\('([\w-]+)'\)/g),
+  ...js.matchAll(/getElementById\('([\w-]+)'\)/g),
+].map(m => m[1]));
+const orphans = [...looked].filter(id => !produced.has(id));
+check(orphans.length === 0, 'every el() id is produced somewhere' +
+      (orphans.length ? ' — missing: ' + orphans.join(', ') : ''));
+
+// ---- 3. Every var(--x) is defined ----
+const defined = new Set([...src.matchAll(/(--[\w-]+)\s*:/g)].map(m => m[1]));
+const usedVars = new Set([...src.matchAll(/var\((--[\w-]+)\)/g)].map(m => m[1]));
+const undef = [...usedVars].filter(v => !defined.has(v));
+check(undef.length === 0, 'every CSS custom property is defined' +
+      (undef.length ? ' — missing: ' + undef.join(', ') : ''));
+
+// ---- 4. It renders ----
+function mkEl(id) {
+  return {
+    id, _html: '', style: {}, dataset: {}, checked: false, value: '', hidden: false,
+    textContent: '', scrollTop: 0,
+    classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+    get innerHTML() { return this._html; },
+    set innerHTML(v) { this._html = String(v); },
+    querySelectorAll() { return []; },
+    // An element, not null. The page reaches into markup it has just written
+    // — `sdb.querySelector('.sdplayer').innerHTML = …` — and a stub that
+    // always answers null makes that path untestable by throwing in the
+    // harness on code the browser runs perfectly well.
+    querySelector() { return mkEl('q'); },
+    addEventListener() {}, removeAttribute() {},
+    // Accumulate, don't discard. The sidebar builds its rows into a fragment
+    // and calls replaceChildren — with these as no-ops the list renders as
+    // the empty string, and any assertion about a row passes or fails for
+    // reasons that have nothing to do with the page.
+    appendChild(child) { this._html += (child && child._html) || ''; },
+    replaceChildren(frag) { this._html = (frag && frag._html) || ''; },
+    showModal() {}, close() {}, remove() {}, focus() {},
+    play() { return Promise.resolve(); }, pause() {}, load() {},
+    getBoundingClientRect() { return { width: 400, height: 300, left: 0, top: 0 }; },
+  };
+}
+
+const FULL = {
+  key: 'Demo', title: 'Demo', folder: 'Demo', year: 2003, studio: 'S',
+  cast: ['A Performer', 'B Performer'], castPics: ['A Performer'], preferred: ['A Performer'],
+  alsoStarring: ['A Man', 'B Man'],
+  performers: ['A Performer'], tags: ['tag'], collection: '',
+  sourceBadge: 'ISO', sourceTerm: 'iso', fpsClass: '60fps', fieldCadence: 'interlaced',
+  fieldCadenceDetail: 'idet: TFF 502', scanClass: 'interlaced',
+  exported: true, awaitingExport: false, masters: 2, organized: true,
+  discSummary: '4 titles', mainTitleVideo: '29.970 fps, interlaced',
+  breakdown: [{ number: 1, performer: 'A Performer', detail: 'Scene one' }],
+  cover: 'Demo/cover-front.jpg', artwork: ['Demo/cover-front.jpg'],
+  added: 1700000000, modified: 1700000000,
+  scenes: [{ name: 'Demo - Scene 1, 480p', path: 'Demo/Scenes/a.mp4', bytes: 12345678, favourite: true }],
+  metadataIssue: 'Marketplace found nothing for this title', noBreakdown: false,
+};
+// The other shape that breaks things: a folder nobody has touched.
+const BARE = {
+  key: 'Bare', title: 'Bare', folder: 'Bare', scenes: [], cast: [], breakdown: [],
+  artwork: [], preferred: [], tags: [], performers: [], noBreakdown: true, masters: 0,
+};
+
+const real = process.argv[2] && fs.existsSync(process.argv[2])
+  ? JSON.parse(fs.readFileSync(process.argv[2], 'utf8')).projects
+  : null;
+
+const store = {};
+const sandbox = {
+  console, REAL: real || [], FULL, BARE, report: { failures: 0 },
+  document: {
+    body: { classList: { add() {}, remove() {}, contains() { return false; } } },
+    getElementById(id) { return store[id] || (store[id] = mkEl(id)); },
+    createElement() { return mkEl('new'); }, createDocumentFragment() { return mkEl('frag'); },
+    querySelectorAll() { return []; }, querySelector() { return null; }, addEventListener() {},
+  },
+  window: { addEventListener() {}, blur() {}, matchMedia() { return { matches: false }; } },
+  localStorage: { getItem() { return null; }, setItem() {} },
+  location: { search: '?token=t', hash: '', pathname: '/' },
+  history: { pushState() {}, back() {}, length: 1 },
+  fetch: async () => ({ ok: true, status: 200, json: async () => ({ projects: [] }), text: async () => '' }),
+  setTimeout: () => 0, setInterval: () => 0, clearTimeout: () => {}, clearInterval: () => {},
+  requestAnimationFrame: () => 0,
+  URLSearchParams, JSON, Math, Date, Set, Map, Object, Array, String, Number, Promise,
+  encodeURIComponent, decodeURIComponent, isNaN, parseInt, parseFloat,
+};
+
+// The driver runs INSIDE the page's own scope. `let`/`const` at the top of a
+// script are not globals, so assigning `current` from outside would create a
+// different binding and renderDetail would quietly early-return on its own
+// null — a harness that reports success while rendering nothing at all.
+const driver = `
+projects = REAL.length ? REAL : [FULL, BARE];
+let produced = 0;
+for (const p of projects) {
+  try {
+    current = p;
+    renderDetail();
+    if (el('detail').innerHTML.length > 200) produced++;
+  } catch (e) {
+    report.failures++;
+    if (report.failures <= 3) console.log('  THREW on ' + p.title + ' → ' + e.message);
+  }
+}
+report.rendered = produced;
+report.total = projects.length;
+
+current = FULL; renderDetail();
+report.full = el('detail').innerHTML;
+current = BARE; renderDetail();
+report.bare = el('detail').innerHTML;
+
+// The scene sheet, run rather than grepped for. Three shapes, because they
+// take different branches: both copies, one copy, and none.
+const SHEET = { name: 'Demo - Scene 2, 480p', bytes: 12345678, project: 'Demo',
+  projectKey: 'Demo', favourite: true, kind: 'scene',
+  breakdown: { number: 2, performer: 'A Performer', detail: 'A Performer, A Man' },
+  hasMP4: true, hasMaster: true,
+  mp4Path: 'Demo/Scenes/a.mp4', masterPath: 'Demo/Scenes/a.mkv' };
+renderSceneDetails(SHEET, 'Demo/Scenes/a.mp4');
+report.sheetBoth = el('sdbody').innerHTML;
+renderSceneDetails({ ...SHEET, favourite: false, hasMaster: false, masterPath: undefined },
+                   'Demo/Scenes/a.mp4');
+report.sheetMP4 = el('sdbody').innerHTML;
+try {
+  renderSceneDetails({ ...SHEET, hasMP4: false, hasMaster: false,
+                       mp4Path: undefined, masterPath: undefined }, 'Demo/Scenes/a.mov');
+  report.sheetNone = el('sdbody').innerHTML;
+} catch (e) { report.sheetNone = 'THREW'; }
+
+// Performers mode. Three rows: with a face and an IAFD page, with a face and
+// none, and with neither — the branches that differ.
+performers = [
+  { name: 'Rin Adler', films: 3, hasHeadshot: true, iafdLink: 'https://iafd.example/ali' },
+  { name: 'Rina Delacroix', films: 1, hasHeadshot: true },
+  { name: 'Nobody Pictured', films: 2 },
+];
+renderPerformers();
+report.performers = el('list').innerHTML;
+
+// Favourite Scenes. One hearted, one favourite only because a favourite
+// performer is credited — the derived case, which is the interesting one.
+favoritesData = { page: 0, pageCount: 1, total: 2, items: [
+  { name: 'Demo - Scene 1, 480p', path: 'Demo/Scenes/a.mp4', project: 'Demo',
+    projectKey: 'Demo', starred: true, stream: false },
+  { name: 'Demo - Scene 2, 480p', path: 'Demo/Scenes/b.mkv', project: 'Demo',
+    projectKey: 'Demo', starred: false, via: 'A Performer', stream: true },
+] };
+renderFavorites();
+report.favourites = el('favbody').innerHTML;
+favoritesData = { page: 0, pageCount: 0, total: 0, items: [] };
+renderFavorites();
+report.favouritesEmpty = el('favbody').innerHTML;
+`;
+try {
+  vm.createContext(sandbox);
+  new vm.Script(js + driver).runInContext(sandbox);
+} catch (e) {
+  check(false, 'page evaluates — ' + e.message);
+  process.exit(1);
+}
+const r = sandbox.report;
+failures += r.failures;
+check(r.failures === 0, `renderDetail threw on none of ${r.total} project(s)`);
+check(r.rendered === r.total, `every project produced output (${r.rendered}/${r.total})`);
+
+// ---- 5. It renders the RIGHT things ----
+// "Didn't throw" and "drew the section" are different claims.
+const want = {
+  'Starring box': 'boxhead">Starring<',
+  'headshot request': '/headshot?',
+  'cast face button': 'class="face"',
+  'metadata banner': 'Metadata needs you',
+  'Scene Plan box': 'id="planbox"',
+  'Files box': 'id="doFiles"',
+  'Scene Ripper button': 'id="doRipper"',
+  'Scrape All button': 'data-step="scrape-all"',
+  'scene card': 'class="scard"',
+  'scene thumbnail request': '/scene-thumb?',
+  'favourite star': 'class="sfav"',
+  'Source box': 'id="srcbody"',
+  'scene card carries its path': 'data-path=',
+};
+for (const [label, needle] of Object.entries(want)) check(r.full.includes(needle), label);
+
+// The scene sheet, RENDERED. `src.includes('renderSceneDetails')` proves only
+// that somebody typed the name — it passes just as happily when the body
+// throws. So run it, against the shapes that differ.
+check(r.sheetBoth.includes('<video') && /MP4/.test(r.sheetBoth) && /Master/.test(r.sheetBoth),
+      'scene sheet: both copies get a source switch');
+check(!/class="sdsource"/.test(r.sheetMP4),
+      'scene sheet: one copy draws no switch to nothing');
+check(r.sheetBoth.includes('Scene 2') && r.sheetBoth.includes('A Performer'),
+      'scene sheet: shows the breakdown');
+check(/class="sdheart on"/.test(r.sheetBoth) && !/class="sdheart on"/.test(r.sheetMP4),
+      'scene sheet: the heart reflects the record');
+// A .mov scene is neither an MP4 nor an MKV, so both copies are absent. This
+// used to throw on undefined.endsWith and take the rest of the sheet with it.
+check(r.sheetNone !== 'THREW', 'scene sheet: survives a scene with no playable copy');
+
+// The order is the point of mirroring rather than inventing: a thing you
+// looked at on the Mac must be in the same place here. Scenes lead, Source is
+// reference material near the bottom, Files last — ProjectDetailView's
+// `contentColumn`, in its order.
+const order = ['boxhead">Scenes<', 'id="planbox"', 'id="srcbody"', 'id="doFiles"'];
+const at = order.map(n => r.full.indexOf(n));
+check(at.every((v, i) => v >= 0 && (i === 0 || v > at[i - 1])),
+      'box order: Scenes → Plan → Source → Files');
+
+// Starring belongs to the HEADER GRID, not to the run of boxes below it — the
+// whole point of moving it. Position, not presence: it was present before too.
+// (Which side of the title it lands on is grid-template-areas' job, and
+// differs by width; the DOM only has to put it in the header.)
+check(r.full.indexOf('class="castcol"') < r.full.indexOf('class="dmeta"')
+      && r.full.indexOf('boxhead">Starring<') < r.full.indexOf('boxhead">Scenes<'),
+      'Starring is in the header grid, not in the box run');
+
+// The men are there, after the women, and folded.
+check(/<details class="more"><summary>Also Starring \(2\)/.test(r.full),
+      'Also Starring folds the male cast');
+
+// Unbalanced tags. The page is built by string concatenation, so a dropped
+// '</div>' is a one-character edit that swallows the rest of the layout into
+// the header — and it is invisible from Swift, from the browser console, and
+// from the DOM stub above (which only stores the string). It has happened.
+for (const name of ['full', 'bare']) {
+  const html = r[name];
+  for (const tag of ['div', 'details', 'button']) {
+    const open = (html.match(new RegExp('<' + tag + '\\b', 'g')) || []).length;
+    const close = (html.match(new RegExp('</' + tag + '>', 'g')) || []).length;
+    check(open === close, `${name}: <${tag}> balances (${open} open, ${close} close)`);
+  }
+}
+
+// An untouched folder must still draw, and must not invent sections for data
+// it hasn't got.
+check(r.bare.includes('No scene breakdown'), 'empty project: shows the breakdown banner');
+check(!r.bare.includes('boxhead">Starring<'), 'empty project: no Starring box invented');
+check(r.bare.includes('Nothing ripped yet'), 'empty project: says nothing is ripped');
+
+// Performers and Favourite Scenes, RENDERED. `js.includes('films')` passes on
+// the word appearing anywhere in 46 KB and proves nothing about the row.
+check(/performer-face/.test(r.performers) && r.performers.includes('Rin Adler'),
+      'performers: a face and a name per row');
+check(r.performers.includes('3 films') && r.performers.includes('1 film'),
+      'performers: film count agrees in number with itself');
+// A performer with no headshot is the common case, not an edge one.
+check((r.performers.match(/performer-face/g) || []).length === 3
+      && r.performers.includes('&#128100;'),
+      'performers: someone with no face still gets a row');
+check((r.performers.match(/performer-iafd/g) || []).length === 1,
+      'performers: the IAFD link appears only where there is one');
+
+check(r.favourites.includes('class="sfav"'), 'favourites: a hearted scene shows its star');
+check(r.favourites.includes('via A Performer') &&
+      (r.favourites.match(/class="sfav"/g) || []).length === 1,
+      'favourites: a credited scene says whose credit, and gets no star');
+check((r.favourites.match(/class="scard"/g) || []).length === 2,
+      'favourites: one card per item');
+check(r.favouritesEmpty.includes('Heart a scene'),
+      'favourites: empty says how to fill it');
+
+console.log(failures ? `\nFAILURES: ${failures}` : '\nall checks passed');
+process.exit(failures ? 1 : 0);

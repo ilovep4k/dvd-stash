@@ -1,0 +1,5 @@
+# Keep the build context tiny: only the preset + docker/ scripts are copied.
+DVDtoMP4/build/
+logs/
+*.log
+.git/

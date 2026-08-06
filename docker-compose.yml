@@ -1,0 +1,49 @@
+# DVDtoMP4 engine — batch rip + catalogue for the whole library.
+#
+# Installs STRAIGHT FROM GITHUB — no clone needed. The build context is the
+# repo URL; Docker fetches it at build time. The repo is private, so the NAS
+# needs a read-only token:
+#
+# Synology DS920+ (Container Manager):
+#   1. GitHub → Settings → Developer settings → Fine-grained tokens → new
+#      token, Repository access: only dvd-to-mp4, Permissions: Contents: Read.
+#   2. Container Manager → Project → Create → "Create docker-compose.yml" →
+#      paste THIS file. In the same project folder create a file named `.env`:
+#        GITHUB_TOKEN=github_pat_XXXX
+#        LIBRARY_ROOT=/volume1/DVD/DVDISO
+#   3. Run the project: it builds from GitHub and runs the queue once — rips
+#      + catalogues every disc with no output yet, then exits. Idempotent.
+#   4. Nightly automation: DSM Task Scheduler → user-defined script:
+#        /usr/local/bin/docker run --rm -v /volume1/DVD/DVDISO:/library dvdtomp4
+#
+# Dry run (list pending discs, rip nothing):
+#   docker compose run --rm dvdtomp4 queue -n /library
+#
+# Working from a local clone instead? Point the context at "." :
+#   build: { context: ., dockerfile: docker/Dockerfile }
+# Mac (colima / Docker Desktop):
+#   LIBRARY_ROOT=/Volumes/DVD/DVDISO docker compose run --rm dvdtomp4
+services:
+  dvdtomp4:
+    build:
+      context: https://${GITHUB_TOKEN:?set GITHUB_TOKEN in .env (fine-grained PAT, Contents read)}@github.com/justinbernabe/dvd-to-mp4.git#main
+      dockerfile: docker/Dockerfile
+    image: dvdtomp4
+    volumes:
+      # Library root: one project folder per disc. /volume1/DVD/DVDISO is the
+      # NAS path behind the "DVD" share — adjust if your share differs.
+      - ${LIBRARY_ROOT:-/volume1/DVD/DVDISO}:/library
+    environment:
+      TZ: America/Los_Angeles
+      # Engine defaults live in the Dockerfile; uncomment to override.
+      # MIN_TITLE_SECONDS: 30
+      # FAST_DEINTERLACE: 1       # 0 = preset's eedi2bob (~10x slower, sharper)
+      # VIDEO_ENCODER: ""         # e.g. qsv_h264/nvenc_h264 — needs a HandBrake built with it
+      # CATALOGUE_PHOTOS: 1
+      # CATALOGUE_MENU_VIDEO: 1
+      # CATALOGUE_MENU_SECONDS: 12
+    # Encodes already run at nice -n 15. To hard-cap CPU so nothing else on
+    # the same J4125 ever notices, uncomment:
+    # cpus: "3"
+    # mem_limit: 2g
+    restart: "no"   # batch job — never auto-restart a finished queue

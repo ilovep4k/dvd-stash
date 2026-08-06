@@ -1,0 +1,32 @@
+DVD Organizer Quick Action
+
+Folder layout
+  Title folder/
+    cover-front.jpg / cover-back.jpg               (kept at the root)
+    Source/                                      (ISO, IMG, VIDEO_TS, VOB, IFO, BUP, etc.)
+    Scenes/                                      (MP4, M4V, MKV, AVI, MOV, etc.)
+    Screens/                                     (PNG/JPG thumbnails and other images)
+
+Install
+1. Copy “DVD Organizer.workflow” to ~/Library/Services/.
+2. In Finder, right-click a DVD title folder and choose Quick Actions > Organize DVD.
+3. If it does not appear immediately, log out and back in, or enable it in System Settings > Privacy & Security > Extensions > Finder.
+
+Safety behavior
+- Only the selected folder’s immediate contents are examined.
+- Existing destination files are not overwritten.
+- Unknown files, hidden metadata, and cover art remain where they are.
+- To create deterministic metadata without AI, save matching IAFD and Adult DVD Marketplace pages in `Title folder/Metadata Sources/`; keep each page’s `*_files` folder beside it. The action parses those saved pages, creates `metadata.md` if absent, and copies available covers as `cover-front.*` and `cover-back.*`.
+- The macOS app, not the Quick Action, performs live Adult DVD Marketplace lookup. It crawls in an isolated, off-screen WebKit view with no persistent browsing history. If confirmation is required, it briefly shows the age/disclaimer page with images suppressed and ENTER highlighted. Click ENTER yourself; the view then hides and lookup continues in the background.
+
+AI skill
+- This folder follows the open Agent Skills format. Its `SKILL.md`, `references/`, and `scripts/` work with Codex and Claude Code.
+- Claude Code project use: keep this folder in the project; the included `.claude/skills/organize-dvd-collection` entry makes it available as `/organize-dvd-collection`.
+- Claude Code personal use: copy this entire folder to `~/.claude/skills/organize-dvd-collection/`. Start a new Claude Code session if `~/.claude/skills/` did not already exist.
+- Use the included `organize-dvd-collection-skill.zip` archive to transfer the portable skill folder without the Finder Quick Action.
+
+macOS app
+1. Open `DVD Organizer.app`.
+2. Drop a DVD title folder onto the window, or select one with Choose Folder.
+3. Select Organize Folder. macOS grants the app read/write access only to the chosen folder; the app stores that permission so the same folder can be used again.
+4. To rebuild the app after updating the organizer rules, move the existing app aside and run `zsh "macOS App/build-app.zsh"` from this folder.

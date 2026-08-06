@@ -1,0 +1,4 @@
+interface:
+  display_name: "Organize DVD Collection"
+  short_description: "Safely organize DVD folders and enrich metadata"
+  default_prompt: "Organize this DVD folder using my collection rules."

@@ -1,0 +1,125 @@
+name: DVDtoMP4
+options:
+  bundleIdPrefix: com.dvd2mp4
+  deploymentTarget:
+    macOS: "14.0"
+    iOS: "17.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  # Read-only remote viewer for iPhone/iPad. Talks to the Mac app's
+  # LibraryServer over the LAN and shares no code with it on purpose — the Mac
+  # has already parsed metadata.md and resolved the disc layouts, so the phone
+  # renders finished answers instead of re-implementing any of it.
+  DVDtoMP4Viewer:
+    type: application
+    platform: iOS
+    sources:
+      - path: DVDtoMP4Viewer
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
+        INFOPLIST_FILE: DVDtoMP4Viewer/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.dvd2mp4.DVDtoMP4.Viewer
+        INFOPLIST_KEY_CFBundleDisplayName: "DVD Library"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: true
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_STRICT_CONCURRENCY: complete
+        CODE_SIGN_STYLE: Automatic
+        # Team from the Apple Distribution identity in this Mac's keychain.
+        # Set here rather than in Xcode's UI because xcodegen regenerates the
+        # project and would wipe anything set through Signing & Capabilities.
+        DEVELOPMENT_TEAM: NQ59KBLT42
+
+  DVDtoMP4:
+    type: application
+    platform: macOS
+    sources:
+      - path: DVDtoMP4
+        excludes:
+          - "Resources/Binaries/**"
+    resources:
+      - path: DVDtoMP4/Resources/Assets.xcassets
+      - path: DVDtoMP4/Resources/Binaries
+        buildPhase: resources
+        optional: true
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
+        # The app is "DVD Stash"; the bundle id is NOT. Everything the app
+        # remembers — the library bookmarks, the PIN, the scan cache, the
+        # chapter thumbs — lives in the sandbox container keyed by this id, so
+        # renaming it would launch a brand-new app with an empty library.
+        PRODUCT_NAME: "DVD Stash"
+        PRODUCT_BUNDLE_IDENTIFIER: com.dvd2mp4.DVDtoMP4
+        INFOPLIST_KEY_LSApplicationCategoryType: "public.app-category.video"
+        # macOS 15+ gates local-network listeners behind this prompt exactly as
+        # iOS does. With no string there is no prompt, and NWListener sits in
+        # .waiting forever — which reads as "the server just doesn't work".
+        INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Serves your DVD library to the web and iOS viewers on your local network."
+        INFOPLIST_KEY_CFBundleDisplayName: "DVD Stash"
+        INFOPLIST_KEY_NSHumanReadableCopyright: "Copyright 2026. All rights reserved."
+        CODE_SIGN_ENTITLEMENTS: DVDtoMP4/DVDtoMP4.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_HARDENED_RUNTIME: true
+        SWIFT_STRICT_CONCURRENCY: complete
+        # Embedded VLC playback: libvlc is dlopen'd from the installed
+        # VLC.app; this rpath lets its @rpath libvlccore dependency resolve.
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "/Applications/VLC.app/Contents/MacOS/lib"
+    postBuildScripts:
+      # Preset ships inside the app so a fresh clone works without the repo
+      # living at any particular path (XcodeGen can't reference resources
+      # outside the project root, hence a script).
+      - name: "Copy HandBrake Preset"
+        script: |
+          cp "${PROJECT_DIR}/../handbrake/UserPresets.json" \
+             "${BUILT_PRODUCTS_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/UserPresets.json"
+        basedOnDependencyAnalysis: false
+      # Same reasoning as the preset: an Xcode build runs out of DerivedData,
+      # so anything found by walking up from the .app is missing. Shipping the
+      # vendored scripts inside the bundle is the difference between Find
+      # Metadata working on a fresh clone and dead-ending on a "not found".
+      - name: "Copy Vendored Scripts"
+        script: |
+          DEST="${BUILT_PRODUCTS_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+          for script in metadata-scraper.py organize-dvd.zsh; do
+            cp "${PROJECT_DIR}/../organize-dvd-collection/scripts/${script}" "${DEST}/${script}"
+            chmod +x "${DEST}/${script}"
+          done
+        basedOnDependencyAnalysis: false
+      # Same reasoning again, and it bit: the scraper definitions were reachable
+      # ONLY through AppSettings.toolRoots, so an Xcode build running out of
+      # DerivedData loaded none of them. The Find Metadata menu is built from
+      # the registry, so it showed nothing but its hardcoded fallbacks — which
+      # looked like a stale build rather than a missing copy phase.
+      - name: "Copy Scraper Definitions"
+        script: |
+          DEST="${BUILT_PRODUCTS_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/scrapers"
+          mkdir -p "${DEST}"
+          for f in "${PROJECT_DIR}/../scrapers/"*.json "${PROJECT_DIR}/../scrapers/"*.yml; do
+            [ -e "$f" ] && cp "$f" "${DEST}/"
+          done
+          exit 0
+        basedOnDependencyAnalysis: false
+      - name: "Sign Bundled FFmpeg Binaries"
+        script: |
+          FFMPEG_PATH="${BUILT_PRODUCTS_DIR}/${EXECUTABLE_FOLDER_PATH}/../Resources/ffmpeg"
+          FFPROBE_PATH="${BUILT_PRODUCTS_DIR}/${EXECUTABLE_FOLDER_PATH}/../Resources/ffprobe"
+
+          if [ -f "${FFMPEG_PATH}" ]; then
+            /usr/bin/codesign --force --sign - "${FFMPEG_PATH}" 2>/dev/null || true
+          fi
+          if [ -f "${FFPROBE_PATH}" ]; then
+            /usr/bin/codesign --force --sign - "${FFPROBE_PATH}" 2>/dev/null || true
+          fi
+        basedOnDependencyAnalysis: false

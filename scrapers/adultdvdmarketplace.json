@@ -1,0 +1,87 @@
+{
+  "name": "Adult DVD Marketplace",
+  "hosts": [
+    "adultdvdmarketplace.com"
+  ],
+  "landingURL": "https://www.adultdvdmarketplace.com/xcart/adult_dvd/disclaimer.php?action=enter&site=us",
+  "searchURL": "https://www.adultdvdmarketplace.com/xcart/adult_dvd/dvd_search.php?type=title&search={query}",
+  "movie": {
+    "title": {
+      "xpath": "//h1",
+      "postProcess": [
+        {
+          "regex": "\\s*-\\s*DVD\\s*-.*$",
+          "with": ""
+        }
+      ]
+    },
+    "year": {
+      "xpath": "//li[span[contains(text(),'Released')]]",
+      "postProcess": [
+        {
+          "regex": "^.*?(\\d{4}).*$",
+          "with": "$1"
+        }
+      ]
+    },
+    "studio": [
+      {
+        "xpath": "//span[@itemprop='brand']"
+      },
+      {
+        "xpath": "//li[span[contains(text(),'Studio')]]/a"
+      }
+    ],
+    "cast": {
+      "rows": "//h3[contains(text(),'Cast')]/following-sibling::a",
+      "name": "."
+    },
+    "fields": {
+      "Released": {
+        "xpath": "//li[span[contains(text(),'Released')]]",
+        "postProcess": [
+          {
+            "regex": "^\\s*Released:\\s*",
+            "with": ""
+          }
+        ]
+      },
+      "SKU": {
+        "xpath": "//li[span[contains(text(),'SKU')]]",
+        "postProcess": [
+          {
+            "regex": "^\\s*SKU:\\s*",
+            "with": ""
+          }
+        ]
+      },
+      "UPC": {
+        "xpath": "//span[@itemprop='identifier']"
+      },
+      "Director": {
+        "xpath": "//li[span[contains(text(),'Director')]]",
+        "postProcess": [
+          {
+            "regex": "^\\s*Director:\\s*",
+            "with": ""
+          }
+        ]
+      },
+      "Description": {
+        "xpath": "//h3[contains(text(),'Description')]/following-sibling::p[1]"
+      },
+      "Lowest New Price": {
+        "xpath": "//span[@itemprop='lowPrice']"
+      },
+      "Lowest Used Price": {
+        "xpath": "//a[@id='used_lowest_link']",
+        "postProcess": [
+          {
+            "regex": "^.*?\\$\\s*([\\d,]+\\.\\d{2}).*$",
+            "with": "$1"
+          }
+        ]
+      }
+    }
+  }
+}

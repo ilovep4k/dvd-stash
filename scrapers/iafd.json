@@ -1,0 +1,32 @@
+{
+  "name": "IAFD",
+  "hosts": ["iafd.com"],
+  "landingURL": "https://www.iafd.com/",
+  "searchURL": "https://www.iafd.com/results.asp?searchtype=comprehensive&searchstring={query}",
+  "movie": {
+    "title": {
+      "xpath": "//h1",
+      "postProcess": [{ "regex": "\\s*\\(\\d{4}\\)\\s*$", "with": "" }]
+    },
+    "year": {
+      "xpath": "//h1",
+      "postProcess": [{ "regex": "^.*\\((\\d{4})\\).*$", "with": "$1" }]
+    },
+    "studio": [
+      { "xpath": "//p[@class='bioheading'][contains(text(),'Distributor')]/following-sibling::p[1]" },
+      { "xpath": "//p[@class='bioheading'][contains(text(),'Studio')]/following-sibling::p[1]" }
+    ],
+    "cast": {
+      "rows": "//div[@class='castbox']",
+      "name": ".//a",
+      "headshot": ".//img[@class='headshot']/@src",
+      "maleMarkers": ["gender=m", "_m_"],
+      "femaleMarkers": ["gender=f", "_f_"]
+    },
+    "scenes": {
+      "rows": "//div[@id='sceneinfo']//tr[td]",
+      "number": "./td[1]",
+      "performers": "./td[2]"
+    }
+  }
+}

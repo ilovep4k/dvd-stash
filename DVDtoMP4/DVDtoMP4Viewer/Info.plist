@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- LibraryServer speaks plain HTTP on the LAN. Without this exception ATS
+         blocks every request and the failure looks like "the Mac is offline".
+         NSAllowsLocalNetworking permits http to local addresses ONLY — the
+         public-internet policy stays fully enforced. -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+    <!-- iOS 14+ gates any connection to a LAN address behind this prompt.
+         Omit the string and the connection fails silently with no dialog. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Finds your Mac on the local network to browse and play your DVD library.</string>
+    <key>UILaunchScreen</key>
+    <dict/>
+</dict>
+</plist>

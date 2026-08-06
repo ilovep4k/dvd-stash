@@ -139,18 +139,19 @@ what it was proving.
   `git add -p` is interactive and unavailable).
 - No third-party Swift packages — system frameworks and command-line tools only.
 
-## A scheduled agent also works here
+## More than one agent may be working here
 
-A recurring task wakes every few hours, takes one item from
-`docs/backlog/README.md`, and works it in its own worktree on a branch named
-`claude/item-<N>-<slug>`. It never merges and never pushes; the branches sit
-there for a human to review.
+A human and sometimes another agent edit this checkout at the same time. That
+is why the worktree rule above is not optional: working directly in this
+directory has already destroyed uncommitted work three separate ways — a
+`git reset`, a `git stash` that silently took another session's changes, and a
+`git add -A` that swept an unrelated in-progress file into someone else's
+commit.
 
-If you find such a branch, that is what it is. If you are that agent, the
-worktree rule above is not optional — it exists because working directly in
-this checkout has already destroyed uncommitted work three separate ways.
-
-It appends what it found to `docs/backlog/NOTES.md`.
+If you find a branch named `claude/item-*` or `claude/issue-*`, it is leftover
+agent work. Check whether its content is already on `main` before assuming it
+is needed — one such branch predated a repo-wide change and would have undone
+it if merged.
 
 ## Where the rest is written down
 

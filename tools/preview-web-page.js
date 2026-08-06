@@ -34,11 +34,11 @@ readPage();   // fail at startup rather than on the first request
 
 // Two performers with a face and two without, so both branches render.
 const cast = ['Rin Adler', 'Rina Delacroix', 'Marina Kessler', 'Jenna Hayle',
-              'Sara Kowalski', 'Kelly Devlin', 'Nina Hartley', 'Lisa Marchetti', 'Mia Rider'];
+              'Sara Kowalski', 'Kelly Devlin', 'Nadia Frost', 'Lisa Marchetti', 'Mia Rider'];
 
 const project = (i, over = {}) => ({
   key: 'Demo ' + i, title: 'River Road ' + i, folder: 'River Road ' + i,
-  year: 2000 + i, studio: 'Elegant Angel', collection: i > 6 ? '! River Road' : '',
+  year: 2000 + i, studio: 'Northgate Pictures', collection: i > 6 ? '! River Road' : '',
   cast, castPics: cast.slice(0, 5), preferred: ['Rin Adler', 'Sara Kowalski'],
   alsoStarring: ['Mark Hollis', 'Erik Everly'],
   performers: ['Rin Adler'], tags: ['anal'],
@@ -54,6 +54,8 @@ const project = (i, over = {}) => ({
   scenes: [1, 2, 3].map(n => ({
     name: 'River Road ' + i + ' (200' + i + ') - Rin Adler - Scene ' + n + ', 480p',
     path: 'scene' + n + '.mp4', bytes: 812345678, stream: false, favourite: n === 1,
+    // The other way a scene is a favourite: credited, never hearted.
+    favouriteVia: n === 2 ? 'Rin Adler' : '',
   })),
   metadataIssue: i === 1 ? 'IAFD found nothing for this title' : '',
   noBreakdown: false,
@@ -88,12 +90,41 @@ const FIXTURES = {
       project: 'River Road 1', key: 'Demo 1' },
     { kind: 'encode', title: 'Waiting on an encode', advice: 'Encode All',
       project: 'River Road 2', key: 'Demo 2' }] }),
-  '/titles': () => ({ discs: [{ name: 'RIVER_ROAD_1', badge: 'ISO', scanned: true, main: 1,
+  // Kinds come from the Mac, so the fixture has to supply them or the picker
+  // correctly falls back to a plain label and the layout is never seen.
+  '/titles': () => ({ kinds: [
+      { value: 'feature', label: 'Main Title' }, { value: 'scene', label: 'Bonus Scene' },
+      { value: 'bts', label: 'BTS' }, { value: 'interview', label: 'Interview' },
+      { value: 'trailer', label: 'Trailer' }, { value: 'intro', label: 'Intro' },
+      { value: 'outro', label: 'Outro' }, { value: 'credits', label: 'Credits' },
+      { value: 'slideshow', label: 'Slide Show' }, { value: 'menu', label: 'Menu' },
+      { value: 'junk', label: 'Ignore' }],
+    discs: [{ name: 'RIVER_ROAD_1', badge: 'ISO', scanned: true, main: 1,
     active: true, titles: [
-      { index: 1, duration: 7200, chapters: 22, role: 'feature', roleReason: 'longest title',
+      { index: 1, duration: 7200, chapters: 22, kind: 'feature', kindLabel: 'Main Title',
+        role: 'feature', roleReason: 'longest title',
         chapterNames: ['Sc_01', 'Sc_02', 'Sc_03'] },
-      { index: 2, duration: 61, chapters: 1, role: 'junk', roleReason: 'under the floor',
+      { index: 3, duration: 640, chapters: 2, kind: 'interview', kindLabel: 'Interview',
+        role: 'extra', roleReason: 'not the longest title', chapterNames: [] },
+      { index: 2, duration: 61, chapters: 1, kind: 'junk', kindLabel: 'Ignore',
+        role: 'junk', roleReason: 'under the floor',
         chapterNames: [] }] }] }),
+
+  // Two picture folders, a subfolder to drill into, and shapes that stress the
+  // flow: a tall contact sheet, a wide panorama, and ordinary stills. This is
+  // the whole reason the layout is a flow and not a grid, so the fixture has to
+  // contain the thing that settled it.
+  '/images': (u) => (u.searchParams.get('sub') ? { folders: [
+      { name: 'Contact', sub: 'Screens/Contact', entries: [
+        { name: 'sheet-01.jpg', path: 'img/sheet.svg' },
+        { name: 'sheet-02.jpg', path: 'img/sheet.svg' }] }] } : { folders: [
+      { name: 'Screens', sub: 'Screens', entries: [
+        { name: 'Contact', dir: true, sub: 'Screens/Contact' },
+        { name: 'contact-sheet.jpg', path: 'img/sheet.svg' },
+        { name: 'panorama.jpg', path: 'img/pano.svg' },
+        ...[1, 2, 3, 4, 5, 6].map(n => ({ name: 'still-0' + n + '.jpg', path: 'img/still.svg' }))] },
+      { name: 'Pics', sub: 'Pics', entries: [
+        { name: "Rollin N' Thunder.jpg", path: 'img/still.svg' }] }] }),
   '/plan': () => ({ title: 1, ignored: [21, 22], scenes: [1, 2, 3].map(n => ({
     label: 'Scene ' + n, from: n * 5, to: n * 5 + 4, duration: 1400,
     performer: cast[n], poster: n * 5, hasThumb: true })) }),
@@ -176,7 +207,18 @@ http.createServer((req, res) => {
     return send(svg((u.searchParams.get('name') || '?')[0], 120, 120, (hue += 47) % 360),
                 'image/svg+xml');
   }
-  if (u.pathname === '/cover') return send(svg('cover', 400, 556, 210), 'image/svg+xml');
+  // Covers are one shape; PICTURES are not, and the Images flow exists because
+  // of that. A harness that hands every <img> the same 400x556 rectangle can
+  // only ever show a tidy row, which is precisely the layout that was wrong.
+  // So the fixture path picks the shape — the 1024x6214 contact sheet is a real
+  // measurement from this library, not a dramatic number.
+  if (u.pathname === '/cover') {
+    const p = u.searchParams.get('path') || '';
+    if (p.includes('sheet')) return send(svg('sheet', 1024, 6214, 275), 'image/svg+xml');
+    if (p.includes('pano')) return send(svg('panorama', 2400, 700, 95), 'image/svg+xml');
+    if (p.includes('still')) return send(svg('still', 720, 480, 40), 'image/svg+xml');
+    return send(svg('cover', 400, 556, 210), 'image/svg+xml');
+  }
   if (u.pathname === '/scene-thumb') return send(svg('scene', 480, 270, 30), 'image/svg+xml');
   if (u.pathname === '/thumb') return send(svg('ch', 320, 240, 140), 'image/svg+xml');
   // Every mutation succeeds, loudly enough to see the toast.

@@ -1635,8 +1635,12 @@ final class LibraryServer {
      sliver of that contact sheet is 15px and too thin to aim at. `contain` is
      what makes the clamp letterbox instead of crop — nothing here is cropped. */
   .imgflow { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-start; }
+  /* No background. `contain` inside a clamped box letterboxes by definition —
+     a panorama is 160x47 in a 160x90 slot — and a fill paints those bars, so
+     the picture reads as a broken image in a grey frame. The Mac's tile has no
+     fill for the same reason: the gap is meant to be the page. */
   .imgflow img { height:90px; width:auto; max-width:160px; min-width:24px;
-                 object-fit:contain; border-radius:4px; background:var(--sunk);
+                 object-fit:contain; border-radius:6px;
                  display:block; cursor:pointer; }
   .imgfolder { height:90px; width:110px; border:0; border-radius:6px; cursor:pointer;
                background:var(--sunk); color:var(--fg); font-family:inherit; font-size:11.5px;

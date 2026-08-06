@@ -100,7 +100,16 @@ const FULL = {
   breakdown: [{ number: 1, performer: 'A Performer', detail: 'Scene one' }],
   cover: 'Demo/cover-front.jpg', artwork: ['Demo/cover-front.jpg'],
   added: 1700000000, modified: 1700000000,
-  scenes: [{ name: 'Demo - Scene 1, 480p', path: 'Demo/Scenes/a.mp4', bytes: 12345678, favourite: true }],
+  // Two scenes, favourite for the two DIFFERENT reasons. The second is the
+  // one that matters: nobody clicked its heart, it is a favourite because a
+  // starred performer is in it, and it showed no star at all until the server
+  // started saying so.
+  scenes: [
+    { name: 'Demo - Scene 1, 480p', path: 'Demo/Scenes/a.mp4', bytes: 12345678,
+      favourite: true, favouriteVia: '' },
+    { name: 'Demo - A Performer - Scene 2, 480p', path: 'Demo/Scenes/b.mp4', bytes: 12345678,
+      favourite: false, favouriteVia: 'A Performer' },
+  ],
   metadataIssue: 'Marketplace found nothing for this title', noBreakdown: false,
 };
 // The other shape that breaks things: a folder nobody has touched.
@@ -175,6 +184,16 @@ try {
                        mp4Path: undefined, masterPath: undefined }, 'Demo/Scenes/a.mov');
   report.sheetNone = el('sdbody').innerHTML;
 } catch (e) { report.sheetNone = 'THREW'; }
+
+// The title Kind picker. Rendered, not grepped: this one WRITES, so a picker
+// that draws but sets nothing is worse than one that doesn't draw.
+const KINDS = [{ value: 'feature', label: 'Main Title' },
+               { value: 'scene', label: 'Bonus Scene' },
+               { value: 'junk', label: 'Ignore' }];
+report.kindFeature = kindPicker({ index: 1, kind: 'feature', kindLabel: 'Main Title' }, KINDS);
+report.kindJunk = kindPicker({ index: 6, kind: 'junk', kindLabel: 'Ignore' }, KINDS);
+// An older Mac answering a newer page: no list in the payload.
+report.kindNoList = kindPicker({ index: 2, kind: 'scene', kindLabel: 'Bonus Scene' }, undefined);
 
 // Performers mode. Three rows: with a face and an IAFD page, with a face and
 // none, and with neither — the branches that differ.
@@ -298,6 +317,30 @@ check((r.performers.match(/performer-face/g) || []).length === 3
       'performers: someone with no face still gets a row');
 check((r.performers.match(/performer-iafd/g) || []).length === 1,
       'performers: the IAFD link appears only where there is one');
+
+// A scene is a favourite two ways and the shelf draws both the same — that is
+// the Mac's rule. Counting is the test: `includes('sfav')` passed the whole
+// time the derived one was missing, because the hearted one was right there.
+check((r.full.match(/class="sfav"/g) || []).length === 2,
+      'scene cards: a star for the hearted scene AND the credited one');
+check(/title="Stars A Performer"/.test(r.full),
+      'scene cards: the derived star says whose credit put it there');
+
+// The Kind picker WRITES, so what it renders has to be usable: exactly one
+// option selected, and the title it acts on carried on the element.
+check(/<select[^>]+class="kindsel [^"]*"/.test(r.kindFeature)
+      && /data-title="1"/.test(r.kindFeature),
+      'kind picker: a select that knows which title it sets');
+check((r.kindFeature.match(/ selected>/g) || []).length === 1
+      && /value="feature" selected>/.test(r.kindFeature),
+      'kind picker: the title\'s own kind is the selected one, and only it');
+check(/value="junk" selected>/.test(r.kindJunk)
+      && (r.kindJunk.match(/<option/g) || []).length === 3,
+      'kind picker: every kind the Mac offers is offered here');
+// The trap: an empty <select> looks like a working control and sets nothing.
+check(!/<select/.test(r.kindNoList) && /class="pill plain"/.test(r.kindNoList)
+      && r.kindNoList.includes('Bonus Scene'),
+      'kind picker: no list from the Mac draws a label, never an empty menu');
 
 check(r.favourites.includes('class="sfav"'), 'favourites: a hearted scene shows its star');
 check(r.favourites.includes('via A Performer') &&

@@ -157,7 +157,7 @@ final class LibraryServer {
         let controlRoutes = ["/step", "/metadata-search", "/metadata-import",
                              "/queue-clear", "/job-cancel", "/backlog-dismiss",
                              "/boundary", "/auto-scenes", "/rip-scenes",
-                             "/scene-favorite", "/performer-favorite"]
+                             "/scene-favorite", "/performer-favorite", "/title-kind"]
         if controlRoutes.contains(path) {
             guard method == "POST" else {
                 return send(status: "405 Method Not Allowed",
@@ -467,6 +467,29 @@ final class LibraryServer {
                 vm.saveScene(record, project: project.folderURL)
                 json("200 OK", ["ok": true])
             }
+
+        // What a whole title IS. Set through a session for the same reason the
+        // ripper's own controls do: the Kind lives in TWO stores (the role in
+        // the scan record, the category in rip-choices.json) and
+        // `ChapterRipSession.titleKind` is the one setter that keeps them in
+        // step. Writing either half from here would be the bug that made every
+        // bonus scene read as the main title of its disc.
+        case "/title-kind":
+            guard let raw = query["kind"], let kind = TitleKind(rawValue: raw) else {
+                return json("400 Bad Request", ["error": "kind required"])
+            }
+            adoptStoredScans(project)
+            let set = DispatchQueue.main.sync { () -> (Bool, String) in
+                guard let scan = project.scan else { return (false, "not scanned") }
+                let index = query["title"].flatMap(Int.init) ?? scan.mainFeature
+                guard let title = scan.titles.first(where: { $0.index == index }) else {
+                    return (false, "no title \(index)")
+                }
+                ChapterRipSession(project: project, title: title).titleKind = kind
+                return (true, "")
+            }
+            return json(set.0 ? "200 OK" : "400 Bad Request",
+                        set.0 ? ["ok": true] : ["error": set.1])
 
         case "/performer-favorite":
             guard let name = query["name"] else {
@@ -818,12 +841,28 @@ final class LibraryServer {
                 let scan = project.scansBySource[source.url]
                     ?? (source.url == project.source?.url ? project.scan : nil)
                 let roles = scan?.effectiveRoles ?? [:]
+                let disc = project.choicesDisc(source)
                 let titles: [[String: Any]] = (scan?.titles ?? []).map {
-                    ["index": $0.index,
+                    // What this title IS, in the Mac's one list. Needs BOTH
+                    // stores — the category says "main" for the feature AND for
+                    // every bonus scene, so only the role separates them — which
+                    // is why this is read here and not worked out from `role`.
+                    // `RipChoicesStore.load` is memoised per project, so asking
+                    // per title costs one file read for the whole disc, not one
+                    // each — the same call, on the same queue, that the Mac's
+                    // own view bodies make, and the memo is why that is safe.
+                    let category = RipChoicesStore.load(folder: project.folderURL,
+                                                        disc: disc, title: $0.index)?.titleCategory
+                    let kind = TitleKind.from(role: roles[$0.index]?.role, category: category)
+                    return ["index": $0.index,
                      "duration": $0.duration,
                      "chapters": $0.chapters.count,
-                     // What the Mac thinks this title IS, and why — the phone
-                     // shows the same answer rather than deriving its own.
+                     // Kind is what the Mac shows and what the phone can change;
+                     // role rides along as a SIBLING because it is what decides
+                     // whether a title gets ripped, and the iOS viewer decodes
+                     // this field for field.
+                     "kind": kind.rawValue,
+                     "kindLabel": kind.label,
                      "role": roles[$0.index]?.role.rawValue ?? "extra",
                      "roleReason": roles[$0.index]?.reason ?? "",
                      // Chapter names are the boundary hint the picker uses;
@@ -840,6 +879,10 @@ final class LibraryServer {
             return ["project": project.title,
                     "scanning": project.isScanning,
                     "error": project.scanError ?? "",
+                    // The list itself, from the Mac. The page builds its menu
+                    // from this rather than carrying its own copy of the eleven
+                    // kinds — add one to TitleKind and the phone has it too.
+                    "kinds": TitleKind.allCases.map { ["value": $0.rawValue, "label": $0.label] },
                     "discs": discs]
         }
         let body = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
@@ -1054,6 +1097,10 @@ final class LibraryServer {
         }
         // Hoisted: this is a lock-guarded read, and there are 300 projects.
         let preferredNames = PerformerStore.shared.preferredLowercased
+        // The same list in display spelling, for the scene cards' derived
+        // heart. Hoisted for the same reason and read ONCE — the Mac's shelf
+        // takes this lock once for the whole list too, not once per row.
+        let favouriteCast = PerformerStore.shared.preferredNames
         // Same reason, and it matters more: asking per cast member would be a
         // lock acquisition AND a stat for every name on every project — some
         // 2,000 of each per library load, to answer one question that is the
@@ -1110,12 +1157,23 @@ final class LibraryServer {
                             // The heart the Mac's SceneRowView draws. Keyed by
                             // filename, which is how SceneStore keys it too.
                             //
-                            // EXPLICIT only. The Mac also shows a heart for a
-                            // scene credited to a favourite performer, but that
-                            // is derived from the filename and never stored —
-                            // the page derives it the same way rather than
-                            // being told, so the two cannot disagree.
-                            "favourite": favourites.contains($0.lastPathComponent)]
+                            // EXPLICIT only — somebody clicked it.
+                            "favourite": favourites.contains($0.lastPathComponent),
+                            // The OTHER way a scene is a favourite: credited to
+                            // a starred performer. Derived from the filename and
+                            // never stored, so it arrives as a SIBLING key and
+                            // `favourite` keeps meaning exactly what it did.
+                            //
+                            // Answered HERE rather than in the page, though the
+                            // page has the cast list and could try. The rule is
+                            // delimited, not `contains` — "Rin" must not match
+                            // Rina or Marina — and `FavoriteScenes.credits` is
+                            // that rule, already pinned by its own self-test. A
+                            // second copy in JavaScript is a second thing to get
+                            // right, and the two would disagree the first time
+                            // one of them was fixed.
+                            "favouriteVia": FavoriteScenes.creditedFavorite(
+                                $0.lastPathComponent, favorites: favouriteCast) ?? ""]
                 }
 
             var entry: [String: Any] = [
@@ -1477,6 +1535,16 @@ final class LibraryServer {
   .pill.green { background:#d8f0e0; color:var(--good); }
   .pill.orange { background:#fbe8cc; color:var(--warn); }
   .pill.plain { cursor:default; }
+  /* The Kind, as a pill you can change — the Mac's control, which is the pill
+     itself rather than a pill with a menu beside it. `appearance:none` is what
+     drops the platform chrome; without it a <select> renders as a grey box in
+     a row of round chips and reads as something else entirely. */
+  .kindsel { font-size:11.5px; padding:3px 9px; border-radius:999px; background:var(--chip);
+             color:#3c3c43; border:none; cursor:pointer; font-family:inherit;
+             appearance:none; -webkit-appearance:none; }
+  .kindsel:hover { background:#dededf; }
+  .kindsel.feature { background:#d9e6fb; color:#1c4fa8; }
+  .kindsel.junk { background:var(--sunk); color:var(--dim); }
 
   .box { margin:0 20px 16px; border:1px solid var(--line); border-radius:10px;
          background:var(--card); }
@@ -2113,7 +2181,13 @@ function renderDetail() {
       + '<img loading="lazy" alt="" class="' + (blurToggle.checked ? 'blur' : '') + '"'
       + ' src="' + api('/scene-thumb', s.path) + '">'
       + '<span class="splay">&#9654;</span>'
-      + (s.favourite ? '<span class="sfav">&#9733;</span>' : '')
+      // Both ways a scene is a favourite, drawn identically — that is the Mac's
+      // rule, not an oversight: a disc where every scene stars somebody you
+      // starred should look like it. Which way it got here is in the tooltip,
+      // because only the explicit one can be un-hearted.
+      + (s.favourite || s.favouriteVia
+         ? '<span class="sfav" title="' + esc(s.favourite ? 'A favourite'
+              : 'Stars ' + s.favouriteVia) + '">&#9733;</span>' : '')
       + '<span class="sinfo"><span class="sname">' + esc(s.name) + '</span>'
       + '<span class="rsub">' + size(s.bytes) + '</span></span></button>').join('')
       + '</div>';
@@ -2219,6 +2293,23 @@ const hhmm = s => {
   return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
 };
 
+// What a title IS, and the control that changes it — one thing, as on the Mac.
+//
+// The options are the Mac's list, handed over in the payload. The page does not
+// know what a Bonus Scene is or which kinds get ripped; it shows eleven strings
+// and posts back whichever one was picked.
+function kindPicker(t, kinds) {
+  const opts = (kinds || []).map(k =>
+    '<option value="' + esc(k.value) + '"' + (k.value === t.kind ? ' selected' : '') + '>'
+    + esc(k.label) + '</option>').join('');
+  // No options means an old Mac answering a new page. Fall back to the label
+  // rather than rendering an empty menu that silently sets nothing.
+  if (!opts) return '<span class="pill plain">' + esc(t.kindLabel || t.kind || '') + '</span>';
+  return '<select class="kindsel ' + esc(t.kind) + '" data-title="' + t.index
+    + '" data-was="' + esc(t.kind) + '" title="What this title is. Changing it changes'
+    + ' what its outputs are called, and Ignore hides it.">' + opts + '</select>';
+}
+
 async function loadTitles(p) {
   const box = el('srcbody');
   if (!box) return;
@@ -2235,18 +2326,34 @@ async function loadTitles(p) {
         + (disc.scanned ? ' · ' + disc.titles.length + ' title' + (disc.titles.length === 1 ? '' : 's')
                         : ' · not scanned') + '</span></div>';
       const rows = disc.titles.map(t =>
-        '<div class="title"' + (t.role === 'junk' ? ' style="opacity:.55"' : '') + '>'
+        '<div class="title"' + (t.kind === 'junk' ? ' style="opacity:.55"' : '') + '>'
         + '<span class="snum">' + t.index + (t.index === disc.main ? '★' : '') + '</span>'
         + '<span style="flex:1">' + hhmm(t.duration) + ' · ' + t.chapters + ' chapters'
-        // Same answer as the Mac's Role column, and the same reason under it —
-        // the phone renders the verdict, it doesn't work one out.
-        + ' <span class="pill">' + esc(t.role) + '</span>'
+        // What this title IS, in the Mac's one list — and, as on the Mac, the
+        // pill is also the control that changes it. The options come from the
+        // Mac too (d.kinds), so adding a kind there adds it here.
+        + ' ' + kindPicker(t, d.kinds)
         + (t.roleReason ? '<div class="rsub">' + esc(t.roleReason) + '</div>' : '')
         + (t.chapterNames.length ? '<div class="rsub">' + esc(t.chapterNames.slice(0, 4).join(', ')) + '</div>' : '')
         + '</span></div>').join('');
       return head + (disc.scanned ? rows : '');
     }).join('');
     if (d.error) box.innerHTML += '<div class="note" style="color:var(--warn)">' + esc(d.error) + '</div>';
+    box.querySelectorAll('.kindsel').forEach(sel => {
+      sel.onchange = async () => {
+        const was = sel.dataset.was;
+        try {
+          await post('/title-kind', { key: p.key, title: sel.dataset.title, kind: sel.value });
+          sel.dataset.was = sel.value;
+          // Reload rather than repaint one row: Junk changes what a rip will
+          // even cover, so the whole disc's answer can move.
+          loadTitles(p);
+        } catch (e) {
+          sel.value = was;          // the Mac refused it; don't show it as done
+          toast('Could not set the kind: ' + e.message, 5000);
+        }
+      };
+    });
   } catch (e) {
     box.innerHTML = '<span class="muted">Could not read the disc list.</span>';
   }

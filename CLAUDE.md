@@ -611,7 +611,7 @@ chapter logic live in the page, so the two surfaces cannot drift into doing
 the same job differently.
 
 Mutating routes (`/step`, `/metadata-search`, `/metadata-import`,
-`/queue-clear`, `/job-cancel`) are **POST only** — a GET route fires from any
+`/queue-clear`, `/job-cancel`, `/title-kind`) are **POST only** — a GET route fires from any
 page's `<img src>`, so a drive-by page could start an organize — and gated on
 `AppSettings.remoteControlEnabled` (default on; off makes the server read-only
 again). Projects resolve by LOOKUP against the loaded library using the
@@ -666,6 +666,25 @@ in the header grid rather than the box run, because a cast describes the box
 and not the work. The men are there, folded behind "Also Starring"; they used
 to be filtered off this page entirely, which makes "is this the right disc"
 unanswerable when the man is the name you remember.
+
+A scene card's **star means both things it means on the Mac**: hearted, or
+credited to a favourite performer. The derived half is answered by the SERVER
+as a `favouriteVia` sibling key, not worked out in the page — the match is
+delimited rather than `contains` ("Rin" must not match Marina), and
+`FavoriteScenes.credits` is already that rule with a self-test on it. Two
+copies of a matcher disagree the first time one of them is fixed. Both stars
+draw identically, which is deliberate: a disc where every scene stars somebody
+you starred should look like it, and only the tooltip says which way it got
+there — because only the explicit one can be un-hearted.
+
+Each title in **Source** carries its `TitleKind`, and — as in the Mac's ripper
+— the pill IS the control that changes it (`POST /title-kind`, which goes
+through `ChapterRipSession.titleKind`, the one setter that keeps the role and
+category halves in step). The eleven kinds travel in the payload as `kinds`,
+so adding one to the enum adds it to the phone; a payload without them draws
+the label rather than an empty menu that would silently set nothing.
+Note the Mac's own detail page is currently the odd one out here — see
+backlog #17.
 
 Tapping a scene opens the phone's **`SceneDetailsView`**: the picture, the
 copies side by side (master / MP4 — switching between them is how you tell a

@@ -59,6 +59,44 @@ Audit the web viewer (LibraryServer.swift's embedded page) against the macOS UI 
 
 Known outstanding from the task list: task #61 'port the new detail pane to the web viewer'. Everything added since then also needs checking, including the derived favourite heart on scene cards (just added to the Mac in commit e06db4e), the Kind/TitleKind list, and whatever lands from the other open issues.
 
+**Phase 4 closed two of those (2026-08-06):**
+
+- **Derived favourite star on scene cards.** The page showed a star only for an
+  explicitly hearted scene; the Mac shows one for a scene credited to a
+  favourite performer too. Answered server-side as a `favouriteVia` sibling
+  key, because the match is delimited (`Rin` must not match Marina) and
+  `FavoriteScenes.credits` is already that rule with its own self-test — a
+  second copy in JavaScript is a second thing to keep right.
+- **TitleKind on the Source list.** `/titles` sent the raw role
+  (feature/extra/junk); it now sends `kind` + `kindLabel` as siblings, the
+  payload carries the Mac's own `kinds` list, and the pill is the control that
+  changes it via `POST /title-kind`.
+
+**Still open here:** the Mac's Images grid (`imagesSection` — a thumbnail grid
+per images folder) has no web equivalent; the Files browser covers browsing but
+not the grid. Check anything added after 2026-08-06 as well.
+
+
+## 17. The Mac's detail page lost its Title Kind control
+
+Found while auditing for #7. `ProjectDetailView.kindMenu`
+(DVDtoMP4/DVDtoMP4/Views/ProjectDetailView.swift:2590) — the tinted Kind pill
+that is also the menu that changes it — is **never called**. `kindTint` beside
+it exists only to serve it.
+
+So CLAUDE.md's claim that the Kind is "ONE list shown identically on the detail
+page and inside the Scene Ripper" is half true: the ripper has it
+(`ChapterSelectorView.titleCategoryPicker`), the detail page does not. The web
+viewer now has it on its Source list, which makes the Mac the odd one out.
+
+`tools/find-dead-code.py` did not flag it because `SceneDetailsView` has an
+unrelated member with the same name, so the identifier occurs three times. That
+is the documented limit of a lexical counter, not a bug in it — worth knowing
+that a duplicated name hides a corpse.
+
+Either wire it into the Source section's title rows or delete it and let the
+ripper own the Kind. Deciding which is the actual work; both are small.
+
 Rules that must hold, from CLAUDE.md:
 - The viewer is a dumb remote: it names one of the Mac's own steps and the Mac runs it. No layout rules, naming, or chapter logic in the page.
 - `DVDProject.matches(term:)` is ported rule for rule — class terms compare EXACTLY, never as blob substrings.

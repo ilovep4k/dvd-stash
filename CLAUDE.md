@@ -220,7 +220,8 @@ disc-within-set) and discs agreeing on volume stay in one project. **The order
 the markers come off in is the whole trick** — read the volume first and
 "Harbour 4 d1" becomes volume 1 of a series called "Harbour 4", splitting
 every two-disc feature in the library into two projects each holding half a
-film. Measured across all 321 projects rather than reasoned about: 3 folders are
+film. Measured across the whole library on 2026-08-04 (321 projects then)
+rather than reasoned about: 3 folders are
 offered a split (exactly the three that are series) and 9 multi-ISO folders are
 declined, every one a real two-disc set. Their spellings are self-test data, not
 prose: `[Disc1]`, `{Disc 2}`, `(disc 1)`, `_D1`, `_DISC_ONE`. Loose artwork

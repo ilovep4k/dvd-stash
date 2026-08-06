@@ -1,4 +1,9 @@
 # Build plan — steps 2-7 of the scene-first pipeline
+> **Historical.** A design document from its date above, kept as a record of
+> what was intended and why. Numbers and file layouts in it describe the
+> project as it was then, not as it is now. `AGENTS.md` and `CLAUDE.md` are
+> the current truth.
+
 
 Decisions live in `CONTEXT.md` (vocabulary) and `docs/adr/0001`, `docs/adr/0002`
 (the why). This is only the order of work and how each step is proved.

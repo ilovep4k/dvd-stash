@@ -10,7 +10,7 @@ what was written.
 |---|---|---|
 | macOS app | Xcode Debug build | `cd DVDtoMP4 && xcodegen generate && xcodebuild -scheme DVDtoMP4 build`, then relaunch — a running app does **not** pick up rebuilds |
 | Docker engine | `dvdtomp4:latest` (arm64), `dvdtomp4:amd64` | `docker build -f docker/Dockerfile -t dvdtomp4 .` |
-| DS920+ | GitHub-context compose | Container Manager → Project → paste `docker-compose.yml` + `.env` |
+| DS920+ | image copied over | `docker save dvdtomp4 \| ssh nas docker load`, then Container Manager → Project → paste `docker-compose.yml` + `.env`. The old build-from-a-repo-URL route died with the remote. |
 
 ## Verified (with evidence)
 
@@ -21,10 +21,11 @@ what was written.
   realtime). Output landed in `Scenes/` + `Screens/`, ISO untouched.
 - **amd64 image** — built via buildx, verified `x86_64` + HandBrake 1.9.2 +
   libdvdcss + ffmpeg drawtext. This is what the DS920+ runs.
-- **Compose from GitHub** — real `docker compose build` against the repo URL,
-  then a queue dry-run, both clean.
-- **App builds from a fresh clone** — clone → `xcodegen generate` →
-  Release build → succeeded, preset bundled in `Contents/Resources`.
+- **Compose build** — real `docker compose build` plus a queue dry-run, both
+  clean. Verified against a repo URL, which no longer exists; the image now
+  ships by `docker save`/`load` and that path has not been re-verified since.
+- **App builds from a fresh checkout** — `xcodegen generate` → Release build
+  → succeeded, preset bundled in `Contents/Resources`.
 - **Library scanner** — harness run over the real 145-folder library: all five
   layouts detected (87 ISO, 24 VIDEO_TS, 16 loose VTS, 3 disc-container, 14
   no-source), performer/tag parsing correct on spot-checked folders.
@@ -65,7 +66,7 @@ what was written.
   import appended the IAFD section (never-overwrite held on the repeat run).
 - **Preferred-performer ordering** — fixture cast leads with Marlee Danes
   (in preferred-performers.txt), marked-male castboxes dropped.
-- **Library scan cache** — cold launch scanned 301 projects (176 standalone
+- **Library scan cache** (measured 2026-08-01, 301 projects at the time) — cold launch scanned 301 projects (176 standalone
   + 125 in 5 "!"-collections, 42 organized) in ~57 s and wrote the cache;
   warm relaunch loaded "from cache" with a single NAS directory listing.
 - **Automation endpoint** — `DVDTOMP4_AUTOMATION_PORT=8973 …/DVDtoMP4 &`

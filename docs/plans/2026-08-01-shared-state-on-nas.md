@@ -1,4 +1,9 @@
 # Shared state on the NAS (prerequisite for an iOS viewer)
+> **Historical.** A design document from its date above, kept as a record of
+> what was intended and why. Numbers and file layouts in it describe the
+> project as it was then, not as it is now. `AGENTS.md` and `CLAUDE.md` are
+> the current truth.
+
 
 **Status: planned, not started.** Written 2026-08-01.
 

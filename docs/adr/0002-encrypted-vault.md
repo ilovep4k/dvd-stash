@@ -50,7 +50,7 @@ And in Application Support, in the clear:
 | | what it gave away |
 |---|---|
 | `library-<hash>.json` | 542 KB. **328 titles with their cast in the search blob.** One file, whole answer. |
-| `performers/` | 343 headshots, filenames are the names |
+| `performers/` | 343 headshots (2026-08-05), filenames are the names |
 | `chapter-thumbs/`, `scene-stills/`, `scene-frames/` | decoded frames from the discs |
 | `iafd-cache/` | 42 scraped movie pages — titles, years, cast, scene breakdowns |
 | `logs/`, `metadata-history/`, `preferred-performers.txt` | titles, names, paths |
@@ -143,7 +143,7 @@ you get an app with nothing in it.
   is `sha16(path#title)` where the current scheme keys on the disc name, and
   the two cannot be remapped without every source path — so the directory moves
   wholesale and `legacyCacheDir` follows it. 85 MB of decoded film is not
-  re-read off 154 discs.
+  re-read off the 154 discs that had frames cached in 2026-08-05.
 - **No "Lock Vault" button.** Closing the vault under a running app leaves every
   derived path nil, which looks like the app broke rather than like it locked.
   It closes on quit.

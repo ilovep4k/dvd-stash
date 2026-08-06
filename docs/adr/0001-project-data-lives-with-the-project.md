@@ -19,7 +19,7 @@ belongs to the folder, not to a path stored somewhere else.
 - **Local database, as now.** Fastest, and wrong: the scan is the only copy, so
   the knowledge dies with the install and cannot be shared or inherited.
 - **NAS only, no local index.** Fully portable but pays SMB latency on every
-  read, including startup across ~300 projects.
+  read, including startup across the whole library (~300 projects in 2026-07).
 - **NAS truth + disposable local index (chosen).** Portable and fast. Losing the
   index costs file reads, not disc reads — which was the actual pain.
 
@@ -48,3 +48,17 @@ belongs to the folder, not to a path stored somewhere else.
   MD5 either — hashing 4-8 GB over SMB would make *verifying* a Scan as
   expensive as taking one. Identity-keying is what makes "scan once, ever"
   survive reorganising, renaming and migration.
+
+## Amendment — 2026-08-05
+
+The "disposable local index" this ADR demotes now lives inside the encrypted
+vault rather than in Application Support (ADR 0002), and there is no plaintext
+fallback: no vault, no index.
+
+Nothing about the decision above changes, and the reason is worth stating,
+because it is what makes ADR 0002 affordable. The index is still disposable and
+the truth is still with the film — so a lost vault costs a folder re-read of
+about ten seconds, not the hundreds of disc reads this ADR was written to
+prevent, and not one hand-marked scene boundary. Had per-film data been moved
+into the vault as well, losing it would have meant losing exactly what this ADR
+exists to protect.

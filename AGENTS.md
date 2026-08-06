@@ -77,7 +77,7 @@ That is normal, not a sign something is wrong.
 
 ### 5. Work in your own git worktree
 
-This checkout is live — a human and sometimes a scheduled agent edit it at the
+This checkout is live — a human, and sometimes another agent, edit it at the
 same time. Working directly in it has already caused: uncommitted work
 destroyed by a `git reset`, a half-written file breaking the build for
 everyone, and a `git add -A` sweeping someone else's in-progress file into an
@@ -130,7 +130,8 @@ what it was proving.
 - **Local only. There is no remote.** Do not add one, do not push, do not run
   `gh`. This changed on 2026-08-05; anything claiming "the GitHub repo is the
   source of truth" is stale. The backlog lives at `docs/backlog/README.md`.
-- Working branch is `Aug5-Collections`. `main` and `Aug3-UX-Update` are stale.
+- **`main` is the only branch and the working branch.** History starts at the
+  1.0 root commit — there is deliberately nothing before it.
 - Commit identity is repo-local and deliberately neutral.
 - Commit messages explain **why**, in prose. Read a few before writing one.
 - **One commit per feature.** Worth reconstructing intermediate file states when

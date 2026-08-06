@@ -1,4 +1,9 @@
 # Media Manager — Design
+> **Historical.** A design document from its date above, kept as a record of
+> what was intended and why. Numbers and file layouts in it describe the
+> project as it was then, not as it is now. `AGENTS.md` and `CLAUDE.md` are
+> the current truth.
+
 
 2026-07-25. Synthesized from five research passes over the codebase and the real
 library at `/Volumes/DVD/DVDISO` (145 project folders), reconciled with the

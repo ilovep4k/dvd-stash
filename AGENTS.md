@@ -139,6 +139,19 @@ what it was proving.
   `git add -p` is interactive and unavailable).
 - No third-party Swift packages — system frameworks and command-line tools only.
 
+## A scheduled agent also works here
+
+A recurring task wakes every few hours, takes one item from
+`docs/backlog/README.md`, and works it in its own worktree on a branch named
+`claude/item-<N>-<slug>`. It never merges and never pushes; the branches sit
+there for a human to review.
+
+If you find such a branch, that is what it is. If you are that agent, the
+worktree rule above is not optional — it exists because working directly in
+this checkout has already destroyed uncommitted work three separate ways.
+
+It appends what it found to `docs/backlog/NOTES.md`.
+
 ## Where the rest is written down
 
 | | |

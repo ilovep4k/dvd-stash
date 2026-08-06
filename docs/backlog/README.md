@@ -1,11 +1,17 @@
 # Backlog
 
-Exported from GitHub before the repo went local-only. These are the
-open questions and defects; the numbers are the old issue numbers so
-commit messages that cite them still resolve.
+The open questions and defects. Numbers are stable identifiers, not an
+order — they came from the issue tracker this project used before it went
+local-only, and gaps are items that were closed.
+
+Done items are struck through with the commit that closed them rather than
+deleted, because "we already tried that" is worth knowing.
 
 
-## 3. Organize on an already-organized project should ask what to re-do
+## 3. ~~Organize on an already-organized project should ask what to re-do~~ — DONE
+
+Built: `OrganizeRerunSheet` + `OrganizePlan`, in the 1.0 root commit.
+Original report follows.
 
 Re-running Organize on a project that is already organized runs the whole pipeline, including a disc scan that is usually not wanted.
 
@@ -167,3 +173,44 @@ What varies is whether the automatic match finds it:
 Wanted: a per-collection title rule, so a folder inside `! Blue Ridge Talent Search Collection` searches IAFD as 'Inner City <title>'. The collection parent is already a first-class concept (`DVDProject.collection`, `scanLibrary`'s `!`/`~` handling), so it is the natural place to hang it.
 
 Should compose with #8 (remember the page the user confirmed): a rule gets the first match right, a remembered URL makes it permanent.
+
+
+## 15. Sidebar should flag an organized project, and the ISO should show a checkmark
+
+Two small library-list changes:
+
+- A project that is fully organized wants a flag on the LEFT of its row, so
+  "done" is readable while scanning the list rather than only on the detail
+  page.
+- The source row currently marks an ISO with a circle/dot. It should be a
+  checkmark — a dot reads as "status unknown", a checkmark reads as "this is
+  the disc".
+
+Touches `ProjectBrowserView` (the row) and the Source section of
+`ProjectDetailView`. `DVDProject.isOrganized` already exists and is what the
+detail page's Organized pill reads, so the flag needs no new state.
+
+## 16. Performer headshots when the metadata came from AdultEmpire
+
+Faces only ever come from IAFD's castbox. A project whose metadata.md was
+written from another source therefore has no faces at all, and the backfill
+correctly reports why:
+
+    Performer pics: <project> has no IAFD page — faces come from IAFD's cast
+    box, and this metadata.md was written from another source.
+
+But the faces ARE on the AdultEmpire page we already fetch. Measured on a real
+product page: all ten credited performers carry an image, at
+`https://imgs1cdn.adultempire.com/actors/<id>h.jpg`, on the same anchors the
+cast list is read from (`/<id>/<slug>-pornstars.html`).
+
+So this is a gap, not a limitation. `backfillPerformerPics` in
+`ConversionViewModel` bails when `meta.sourceURL` (the credits/IAFD page) is
+nil; it should fall back to whatever source link the file does record and read
+headshots from there. `PerformerStore.fetchHeadshots` already takes
+`[Performer]` with a `.headshot` URL, so only the AdultEmpire side needs
+writing.
+
+Note the ordering bug in #10 interacts with this: the backfill currently runs
+before the metadata step finishes, so it can report "no IAFD page" on a project
+that is about to have one.

@@ -185,6 +185,22 @@ try {
   report.sheetNone = el('sdbody').innerHTML;
 } catch (e) { report.sheetNone = 'THREW'; }
 
+// Images. Two folders, one with a subfolder to drill into and a non-picture
+// sibling, plus a filename with an apostrophe in it — the character that
+// breaks out of an attribute esc() doesn't cover.
+const IMGF = [
+  { name: 'Screens', sub: 'Screens', entries: [
+    { name: 'Contact', dir: true, sub: 'Screens/Contact', path: 'Demo/Screens/Contact' },
+    { name: "Rollin N' Thunder.jpg", dir: false, sub: "Screens/Rollin N' Thunder.jpg",
+      path: "Demo/Screens/Rollin N' Thunder.jpg" },
+    { name: 'b.png', dir: false, sub: 'Screens/b.png', path: 'Demo/Screens/b.png' },
+  ] },
+  { name: 'Pics', sub: 'Pics', entries: [] },
+];
+report.images = renderImages(IMGF, '');
+report.imagesDrilled = renderImages([IMGF[0]], 'Screens/Contact');
+report.imagesNone = renderImages([], '');
+
 // The title Kind picker. Rendered, not grepped: this one WRITES, so a picker
 // that draws but sets nothing is worse than one that doesn't draw.
 const KINDS = [{ value: 'feature', label: 'Main Title' },
@@ -325,6 +341,29 @@ check((r.full.match(/class="sfav"/g) || []).length === 2,
       'scene cards: a star for the hearted scene AND the credited one');
 check(/title="Stars A Performer"/.test(r.full),
       'scene cards: the derived star says whose credit put it there');
+
+// Images: a FLOW of same-height thumbnails, not a grid of equal cells. The
+// Mac rejected the grid because a 1024x6214 contact sheet in a fixed cell gets
+// cropped to a letterbox, so the check is that the layout class is the flow one
+// — swap in a grid and this fails.
+check(/class="imgflow"/.test(r.images) && !/imggrid|grid-template/.test(r.images),
+      'images: laid out as a flow, never as fixed cells');
+check((r.images.match(/class="imgpic/g) || []).length === 2
+      && /class="imgfolder"/.test(r.images),
+      'images: a tile per picture, and a drill-in tile per subfolder');
+// Indices, not paths, in the attributes — and the fixture's apostrophe is the
+// reason. A single-quoted attribute anywhere in here is the bug: the name
+// escapes it, and everything after is markup nobody wrote.
+check(/data-f="0" data-i="0"/.test(r.images) && !/data-pics/.test(r.images),
+      'images: tiles carry indices, not a JSON array of paths');
+check(!/=\s*'/.test(r.images),
+      'images: no single-quoted attribute for an apostrophe to break out of');
+check(/class="imgback"/.test(r.imagesDrilled) && !/class="imgback"/.test(r.images),
+      'images: Back appears only once you are inside a subfolder');
+// A folder with nothing in it says so rather than drawing an empty flow, and a
+// project with no picture folders draws nothing at all — the box stays hidden.
+check(r.images.includes('Empty'), 'images: an empty folder says so');
+check(r.imagesNone === null, 'images: no picture folders draws no box');
 
 // The Kind picker WRITES, so what it renders has to be usable: exactly one
 // option selected, and the title it acts on carried on the element.

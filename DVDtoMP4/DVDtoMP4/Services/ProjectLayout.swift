@@ -123,6 +123,27 @@ enum ProjectLayout {
                                                   withIntermediateDirectories: true)) != nil
     }
 
+    /// Does this folder hold pictures? `Screens`, `Images`, and this library's
+    /// older `Pics`/`Photos` spellings.
+    ///
+    /// ONE rule, in one place, because two copies of it have already cost a
+    /// bug: the detail page derived its Images sections with one spelling of
+    /// this test and excluded them from the file list with another, so a
+    /// project whose pictures lived in `Pics/` got neither a grid nor a list —
+    /// the folder simply stopped existing on the page. The web viewer asking
+    /// the same question would have been the third copy.
+    /// `contains("screen")`, not `== "screens"`. Measured across the whole
+    /// library on 2026-08-06 rather than reasoned about: the picture folders in
+    /// it are `Screens` (41), `pics` (2), `<title> - Dvd Photos` (3),
+    /// `DVD Images` (1) — and `_screens` (1), which an exact match missed, so
+    /// that project's pictures were not drawn anywhere. Nothing else in the
+    /// library contains "screen", and `Scenes` does not.
+    static func isImagesFolder(_ name: String) -> Bool {
+        let name = name.lowercased()
+        return name.contains("photo") || name.contains("pic")
+            || name.contains("screen") || name.contains("image")
+    }
+
     /// Filename-safe, and stable: the same disc must produce the same name every
     /// time or the scan it points at is orphaned on the next launch.
     static func safe(_ name: String) -> String {
@@ -221,6 +242,22 @@ extension DiscIdentity {
         assert(a == b && a.key == b.key, "same disc must match itself")
         let moved = DiscIdentity(label: "GARDEN_PARTY_4", bytes: 4_100_000_001, kind: "iso-pvd")
         assert(a != moved, "a different disc must not match")
+
+        // Every spelling this library actually uses reads as pictures — these
+        // are measured folder names, not invented ones. `_screens` is the one
+        // that mattered: it was missed by an exact `== "screens"`, so that
+        // project's pictures appeared nowhere at all.
+        // (The last is the shape three projects use — "<title> - Dvd Photos" —
+        // with a synthetic title, per the no-real-names rule in AGENTS.md.)
+        for name in ["Screens", "_screens", "pics", "DVD Images",
+                     "Garden Party 4 - Dvd Photos"] {
+            assert(ProjectLayout.isImagesFolder(name), "\(name) holds pictures")
+        }
+        // And the folders that carry the work must not be swallowed by it —
+        // an Images grid drawn over Scenes/ would hide every rip in the project.
+        for name in ["Scenes", "Source", "Metadata", "MKV", "Exported"] {
+            assert(!ProjectLayout.isImagesFolder(name), "\(name) is not a picture folder")
+        }
     }
 }
 #endif

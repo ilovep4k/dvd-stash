@@ -392,11 +392,10 @@ struct ProjectDetailView: View {
     /// Pics/photos/screens folders all read as "Images" in the section header
     /// (the real folder name stays in the file tree and on disk).
     private func sectionTitle(for dir: URL) -> String {
-        let name = dir.lastPathComponent.lowercased()
-        if name.contains("photo") || name.contains("pic") || name == "screens"
-            || name.contains("image") {
-            return "Images"
-        }
+        // The rule lives in ProjectLayout because the web viewer asks it too,
+        // and a second copy of it has already made a `Pics/` folder vanish
+        // from this page entirely.
+        if ProjectLayout.isImagesFolder(dir.lastPathComponent) { return "Images" }
         // A marked folder reads as Scenes whatever it is called on disk.
         if DVDLibraryScanner.isScenesFolder(dir) { return "Scenes" }
         return dir.lastPathComponent

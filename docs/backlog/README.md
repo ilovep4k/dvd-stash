@@ -72,9 +72,16 @@ Known outstanding from the task list: task #61 'port the new detail pane to the 
   payload carries the Mac's own `kinds` list, and the pill is the control that
   changes it via `POST /title-kind`.
 
-**Still open here:** the Mac's Images grid (`imagesSection` — a thumbnail grid
-per images folder) has no web equivalent; the Files browser covers browsing but
-not the grid. Check anything added after 2026-08-06 as well.
+- **Images.** `GET /images` (per project, like `/titles` and `/plan`) plus an
+  Images box that flows same-height thumbnails and drills into subfolders.
+  Deliberately NOT a grid library, and not CSS Grid either — the Mac rejected
+  equal cells because a 1024 × 6214 contact sheet gets cropped to a letterbox
+  in one. `ProjectLayout.isImagesFolder` was extracted so the page asks the
+  rule rather than carrying a third copy of it, and widening it from
+  `== "screens"` to `contains("screen")` fixed a real `_screens` folder whose
+  pictures were drawn nowhere.
+
+**Still open here:** check anything added after 2026-08-06.
 
 
 ## 17. The Mac's detail page lost its Title Kind control

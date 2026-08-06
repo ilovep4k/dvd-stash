@@ -180,6 +180,7 @@ final class LibraryServer {
         case "/titles":   serveTitles(query["key"], on: conn)
         case "/files":    serveFiles(query["key"], sub: query["sub"], on: conn)
         case "/plan":     servePlan(query["key"], on: conn)
+        case "/images":   serveImages(query["key"], sub: query["sub"], on: conn)
         case "/notices":  serveNotices(on: conn)
         case "/chapters": serveChapters(query["key"], title: query["title"], on: conn)
         case "/scene-thumb": serveSceneThumb(query["path"], on: conn)
@@ -828,6 +829,82 @@ final class LibraryServer {
             }
         let body = (try? JSONSerialization.data(withJSONObject: ["sub": sub, "entries": entries])) ?? Data()
         send(status: "200 OK", body: body, type: "application/json", on: conn)
+    }
+
+    /// The project's picture folders and what is in them — the Mac's Images
+    /// sections.
+    ///
+    /// Its own route rather than a key on `/library`, for the reason `/titles`
+    /// and `/plan` are: this needs a directory listing per project, and 328 of
+    /// those at ~13 ms over SMB is four seconds welded onto every library load,
+    /// to answer a question about the one project somebody is looking at.
+    ///
+    /// WHICH folders count is `ProjectLayout.isImagesFolder` — the Mac's rule,
+    /// asked here rather than reimplemented in the page. The page is handed a
+    /// list of folders and pictures and does not know that "Screens" means
+    /// anything.
+    ///
+    /// `sub` drills into a subfolder, and is resolved by the same guard
+    /// `/files` uses, so it cannot address anything outside the project.
+    private func serveImages(_ key: String?, sub: String?, on conn: NWConnection) {
+        guard let project = project(forKey: key) else {
+            return send(status: "404 Not Found", body: Data("unknown project".utf8),
+                        type: "text/plain", on: conn)
+        }
+        let root = DispatchQueue.main.sync { project.folderURL }.standardizedFileURL
+        let fm = FileManager.default
+        func listing(_ directory: URL) -> [[String: Any]] {
+            let children = (try? fm.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles])) ?? []
+            return children
+                .map { ($0, (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true) }
+                // Not every file in a pictures folder is a picture — the
+                // contact-sheet JSON sits in there too, and a broken <img> is a
+                // worse answer than no tile.
+                .filter { $0.1 || ["jpg", "jpeg", "png", "webp", "gif"].contains($0.0.pathExtension.lowercased()) }
+                .sorted {
+                    $0.1 != $1.1 ? $0.1 && !$1.1
+                        : $0.0.lastPathComponent.localizedStandardCompare($1.0.lastPathComponent)
+                            == .orderedAscending
+                }
+                .map { url, isDirectory in
+                    ["name": url.lastPathComponent,
+                     "dir": isDirectory,
+                     "sub": Self.projectRelative(url, under: root),
+                     "path": Self.relativePath(url)]
+                }
+        }
+        // Drilled in: one folder, its own contents, nothing else.
+        if let sub, !sub.isEmpty {
+            guard let directory = Self.resolve(sub: sub.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+                                               under: root) else {
+                return send(status: "403 Forbidden", body: Data("outside the project".utf8),
+                            type: "text/plain", on: conn)
+            }
+            let payload: [String: Any] = ["folders": [["name": directory.lastPathComponent,
+                                                       "sub": Self.projectRelative(directory, under: root),
+                                                       "entries": listing(directory)]]]
+            let body = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
+            return send(status: "200 OK", body: body, type: "application/json", on: conn)
+        }
+        let folders: [[String: Any]] = ((try? fm.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? [])
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+            .filter { ProjectLayout.isImagesFolder($0.lastPathComponent) }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+            .map { ["name": $0.lastPathComponent,
+                    "sub": Self.projectRelative($0, under: root),
+                    "entries": listing($0)] }
+        let body = (try? JSONSerialization.data(withJSONObject: ["folders": folders])) ?? Data()
+        send(status: "200 OK", body: body, type: "application/json", on: conn)
+    }
+
+    /// A path inside a project, as the `sub` the client hands back to drill in.
+    static func projectRelative(_ url: URL, under root: URL) -> String {
+        let path = url.standardizedFileURL.path, base = root.standardizedFileURL.path
+        guard path.hasPrefix(base + "/") else { return url.lastPathComponent }
+        return String(path.dropFirst(base.count + 1))
     }
 
     private func serveTitles(_ key: String?, on conn: NWConnection) {
@@ -1546,6 +1623,29 @@ final class LibraryServer {
   .kindsel.feature { background:#d9e6fb; color:#1c4fa8; }
   .kindsel.junk { background:var(--sunk); color:var(--dim); }
 
+  /* Images: a FLOW, not a grid, and that is the Mac's decision rather than a
+     shortcut. `ImageGridView` was a four-column grid of equal cells and this
+     library's contact sheets are 1024 x 6214 — a cell gave one of them a
+     quarter of the pane and then cropped it to a letterbox, hogging the width
+     AND throwing the picture away. So every thumbnail is the same HEIGHT and
+     as wide as its own shape makes it, packed left to right.
+
+     The clamps are the same rule too: never wider than 16:9, so one panorama
+     can't take the row, and never narrower than 24px, because a true-to-shape
+     sliver of that contact sheet is 15px and too thin to aim at. `contain` is
+     what makes the clamp letterbox instead of crop — nothing here is cropped. */
+  .imgflow { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-start; }
+  .imgflow img { height:90px; width:auto; max-width:160px; min-width:24px;
+                 object-fit:contain; border-radius:4px; background:var(--sunk);
+                 display:block; cursor:pointer; }
+  .imgfolder { height:90px; width:110px; border:0; border-radius:6px; cursor:pointer;
+               background:var(--sunk); color:var(--fg); font-family:inherit; font-size:11.5px;
+               display:flex; flex-direction:column; align-items:center; justify-content:center;
+               gap:4px; padding:4px; }
+  .imgfolder:hover { background:var(--hover); }
+  .imgback { background:none; border:0; padding:0 0 8px; color:var(--sel);
+             font-family:inherit; font-size:12.5px; cursor:pointer; }
+
   .box { margin:0 20px 16px; border:1px solid var(--line); border-radius:10px;
          background:var(--card); }
   /* A box in the header grid rather than in the run below it — the grid's own
@@ -2205,6 +2305,12 @@ function renderDetail() {
   const planBox = '<div class="box" id="planbox" hidden><div class="boxhead">Scene Plan</div>'
         + '<div class="boxbody" id="planbody"></div></div>';
 
+  // Screens/, Pics/, Photos/ — whichever the Mac says holds pictures. Hidden
+  // until loadImages finds one, for the same reason as the plan: most projects
+  // have none, and an empty box is a section that reads as broken.
+  const imagesBox = '<div class="box" id="imgbox" hidden><div class="boxhead" id="imghead">Images</div>'
+        + '<div class="boxbody" id="imgbody"></div></div>';
+
   let breakdownBox = '';
   if (p.breakdown && p.breakdown.length) {
     breakdownBox = '<div class="box"><div class="boxhead">Scene Breakdown</div><div class="boxbody">'
@@ -2237,7 +2343,7 @@ function renderDetail() {
   // with Source second-to-last and Files last. Source used to lead — it is a
   // thing you look up occasionally, and it was sitting where the scenes are.
   // Cast is not in this list any more; it is under the poster.
-  html += banners + scenesBox + planBox + breakdownBox + sourceBox + metaBox + filesBox;
+  html += banners + scenesBox + planBox + imagesBox + breakdownBox + sourceBox + metaBox + filesBox;
 
   d.innerHTML = html;
 
@@ -2276,6 +2382,7 @@ function renderDetail() {
   if (rip) rip.onclick = () => openRipper(p);
   loadTitles(p);
   loadPlan(p);
+  loadImages(p, '');
   d.querySelectorAll('.scard').forEach((b, i) => {
     const scene = p.scenes[+b.dataset.scene];
     b.dataset.path = scene.path;
@@ -2292,6 +2399,61 @@ const hhmm = s => {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
   return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
 };
+
+// ---- Images ----
+// Screens/, Pics/, Photos/ — the Mac decides which folders those are, this
+// draws what it is handed. A flow of same-height thumbnails, never a grid of
+// equal cells: see the .imgflow comment for the contact sheet that settled it.
+
+// Split out from the fetch so it can be run against fixtures. A renderer that
+// only exists inside an async handler is a renderer nothing can check.
+function renderImages(folders, sub) {
+  if (!folders || !folders.length) return null;
+  const inside = !!sub;
+  return folders.map((f, fi) => {
+    // Which folder and which picture within it, as two integers. NOT the paths
+    // themselves: `esc` does not escape an apostrophe, and this library has
+    // filenames with one in — a JSON array of paths in an attribute breaks out
+    // of it on the first "Rollin N' Thunder". Indices can't.
+    const pics = (f.entries || []).filter(e => !e.dir);
+    const tiles = (f.entries || []).map(e => e.dir
+      ? '<button class="imgfolder" data-sub="' + esc(e.sub) + '">'
+        + '<span style="font-size:18px">&#128193;</span><span>' + esc(e.name) + '</span></button>'
+      : '<img loading="lazy" class="imgpic' + (blurToggle.checked ? ' blur' : '')
+        + '" alt="' + esc(e.name) + '" title="' + esc(e.name) + '"'
+        + ' data-f="' + fi + '" data-i="' + pics.indexOf(e) + '"'
+        + ' src="' + api('/cover', e.path) + '">').join('');
+    return (inside ? '<button class="imgback" data-sub="">&#8249; Back</button>' : '')
+      + (folders.length > 1 || inside ? '<div class="rsub">' + esc(f.name) + '</div>' : '')
+      + '<div class="imgflow">' + (tiles || '<span class="muted">Empty</span>') + '</div>';
+  }).join('<div style="height:12px"></div>');
+}
+
+async function loadImages(p, sub) {
+  const box = el('imgbody');
+  if (!box) return;
+  let d;
+  try {
+    const r = await fetch(api('/images') + '&key=' + encodeURIComponent(p.key)
+                          + (sub ? '&sub=' + encodeURIComponent(sub) : ''));
+    if (!r.ok) throw new Error(await r.text());
+    d = await r.json();
+  } catch (e) { return; }              // no pictures is the common case, not an error
+  if (current && current.key !== p.key) return;    // moved on while we waited
+  const html = renderImages(d.folders, sub);
+  if (!html) return;
+  el('imgbox').hidden = false;
+  box.innerHTML = html;
+  box.querySelectorAll('.imgfolder, .imgback').forEach(b => {
+    b.onclick = () => loadImages(p, b.dataset.sub);
+  });
+  box.querySelectorAll('.imgpic').forEach(img => {
+    img.onclick = () => {
+      const pics = (d.folders[+img.dataset.f].entries || []).filter(e => !e.dir);
+      openLightbox(pics.map(e => e.path), +img.dataset.i);
+    };
+  });
+}
 
 // What a title IS, and the control that changes it — one thing, as on the Mac.
 //

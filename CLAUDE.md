@@ -686,6 +686,26 @@ the label rather than an empty menu that would silently set nothing.
 Note the Mac's own detail page is currently the odd one out here — see
 backlog #17.
 
+**Images** (`/images`, per project like `/titles` and `/plan` — a directory
+listing per project is four seconds welded onto a 328-project library load) is
+a **flow, never a grid**, and that is the Mac's decision rather than a
+shortcut: `ImageGridView` was four columns of equal cells, and this library's
+contact sheets are 1024 × 6214, so a cell gave one a quarter of the pane and
+then cropped it to a letterbox — hogging the width AND throwing the picture
+away. Every thumbnail is the same HEIGHT and as wide as its own shape makes it,
+clamped at 16:9 (one panorama must not take the row) and at 24 px (a
+true-to-shape sliver of that sheet is 15 px, too thin to aim at). Tiles carry
+INDICES, not paths: `esc` does not escape an apostrophe, and a JSON array of
+paths in an attribute breaks out of it on the first filename with one.
+
+Which folders hold pictures is `ProjectLayout.isImagesFolder` — asked, never
+reimplemented in the page. Two copies of that rule have already cost a bug (the
+detail page derived its Images sections with one spelling and excluded them
+from the file list with another, so a `Pics/` folder appeared nowhere at all);
+the page would have been the third. It matches on `contains("screen")` rather
+than `== "screens"` because `_screens` is a real folder in this library that
+the exact test missed.
+
 Tapping a scene opens the phone's **`SceneDetailsView`**: the picture, the
 copies side by side (master / MP4 — switching between them is how you tell a
 bad cut from a bad encode), the breakdown, and the heart. There is exactly ONE

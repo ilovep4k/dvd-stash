@@ -41,9 +41,41 @@ struct ScraperDefinition: Codable {
     /// writer with its own abbreviations, so a definition can claim the one
     /// already on disk rather than orphaning every project's record.
     var slug: String? = nil
+    /// SF Symbol for the chooser.
+    var icon: String? = nil
+    /// One sentence on what this source is actually FOR.
+    var summary: String? = nil
+    /// What a missed lookup costs, for logs and the chooser's unfinished
+    /// state ("cover art and release facts are missing").
+    var missingNote: String? = nil
+    /// How the VISIBLE in-app browser drives this site. All data: gates,
+    /// product-page shape, result selectors are facts about a site.
+    var browser: BrowserSpec? = nil
 
     var effectiveSlug: String {
         slug ?? name.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    struct BrowserSpec: Codable {
+        /// The search a visible browser loads ({query}); falls back to
+        /// search.url / searchURL when absent.
+        var searchURL: String?
+        /// Requested FIRST so the session carries the age-gate cookie, then
+        /// the real destination loads.
+        var gateURL: String?
+        /// Clicked when the gate reappears mid-browse.
+        var gateClickSelector: String?
+        /// Regex on the URL path: this page is a DVD's own, not a search or
+        /// a browse page. Absent means any page on the host can be imported.
+        var productPath: String?
+        /// CSS selector for candidate links on a results page.
+        var resultLinkSelector: String?
+    }
+
+    /// Is this URL a DVD's own page rather than a search or browse page?
+    func isProductPage(_ url: URL) -> Bool {
+        guard let pattern = browser?.productPath else { return true }
+        return url.path.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     struct Field: Codable {

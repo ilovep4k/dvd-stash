@@ -40,15 +40,12 @@ struct MetadataBrowserView: View {
                         .truncationMode(.middle)
                 }
                 Spacer()
-                Button("Search Marketplace") {
-                    serviceChosen = true
-                    controller.searchMarketplace(title: effectiveQuery)
+                ForEach(MetadataSite.all, id: \.self) { site in
+                    Button("Search \(site.displayName)") {
+                        serviceChosen = true
+                        controller.search(site, title: effectiveQuery)
+                    }
                 }
-                Button("Search IAFD") {
-                    serviceChosen = true
-                    controller.searchIAFD(title: effectiveQuery)
-                }
-                .help("Note: iafd.com is unreachable while Tailscale's DNS filter blocks it")
             }
             .padding(10)
 
@@ -154,53 +151,15 @@ struct MetadataBrowserView: View {
     /// nobody has wired a search for still opens its own page rather than
     /// silently doing nothing.
     private func start(_ service: String) {
-        let name = service.lowercased()
         // MetadataSite.named is the same rule the chooser and the importer
         // use, so "which site is this" is answered in one place.
-        switch MetadataSite.named(service) {
-        case .iafd:
-            controller.searchIAFD(title: effectiveQuery)
-            return
-        case .marketplace:
-            controller.searchMarketplace(title: effectiveQuery)
-            return
-        case .adultEmpire:
-            // The SAME call Organize makes, and it has to be: AdultEmpire's
-            // own definition offers only `sceneByName`, which searches /vod —
-            // streaming clips, not discs — and the site answers a cold search
-            // URL with its age wall rather than results. searchAdultEmpire
-            // passes the age gate first and searches /allsearch. Clicking
-            // AdultEmpire here used to do NOTHING AT ALL: with no landing URL
-            // in the definition it fell to the final else, which silently
-            // reopened the chooser.
-            controller.searchAdultEmpire(title: effectiveQuery)
-            return
-        case nil:
-            break
-        }
-        if let definition = ScraperEngine.shared.definitions()
-            .first(where: { $0.name.caseInsensitiveCompare(service) == .orderedSame }) {
-            // A definition that CAN search should search. Only falling back to
-            // the landing page meant a scraper with a perfectly good query URL
-            // still dumped you on a home page to navigate by hand.
-            if let template = definition.searchURL,
-               let url = URL(string: template.replacingOccurrences(
-                   of: "{query}",
-                   with: effectiveQuery.addingPercentEncoding(
-                       withAllowedCharacters: .urlQueryAllowed) ?? effectiveQuery)) {
-                controller.webView.load(URLRequest(url: url))
-                controller.statusText = "\(service): pick the DVD, then Use This Page"
-            } else if let landing = definition.landingURL.flatMap(URL.init(string:)) {
-                controller.webView.load(URLRequest(url: landing))
-                controller.statusText = "\(service): browse to the DVD's page, then Use This Page"
-            } else {
-                serviceChosen = false
-            }
-        } else {
+        guard let site = MetadataSite.named(service) else {
             // Nothing to open: fall back to letting them choose rather than
             // showing a blank web view.
             serviceChosen = false
+            return
         }
+        controller.search(site, title: effectiveQuery)
     }
 
     /// The pick-a-service modal: nothing loads, nothing searches, until one
@@ -245,17 +204,17 @@ struct MetadataBrowserView: View {
             // definition with a searchURL got a button, browsed fine, and left
             // "Use This Page" disabled forever.
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(Self.chooserOrder, id: \.self) { site in
+                ForEach(MetadataSite.all, id: \.self) { site in
                     serviceButton(
                         site.displayName,
                         icon: site.icon,
-                        prominent: site == .adultEmpire,
-                        ok: hasDelivered(site.displayName),
-                        okNote: note(for: site.displayName, delivered: true),
-                        missingNote: note(for: site.displayName, delivered: false)
+                        prominent: site.isProminent,
+                        ok: hasDelivered(site),
+                        okNote: note(for: site, delivered: true),
+                        missingNote: note(for: site, delivered: false)
                     ) {
                         serviceChosen = true
-                        start(site.displayName)
+                        controller.search(site, title: effectiveQuery)
                     }
                 }
             }
@@ -289,14 +248,6 @@ struct MetadataBrowserView: View {
         .onAppear { if searchTerm.isEmpty { searchTerm = project.title } }
     }
 
-    /// The order the chooser offers them in.
-    ///
-    /// Deliberately NOT `MetadataSite.allCases`. That order belongs to the
-    /// enum and is read elsewhere for its own reasons (`metadataServices`),
-    /// so reordering the enum to rearrange one screen would be changing a
-    /// shared thing to fix a local one.
-    private static let chooserOrder: [MetadataSite] = [.iafd, .marketplace, .adultEmpire]
-
     /// What a search actually runs with: what was typed, or the project's
     /// title when the field has been left alone or emptied.
     ///
@@ -312,26 +263,26 @@ struct MetadataBrowserView: View {
     /// For IAFD the bar is higher than "the site answered": a tick means the
     /// SCENE BREAKDOWN landed, because that is what rip names are built from,
     /// so "matched but no scenes" has to read as unfinished.
-    private func hasDelivered(_ service: String) -> Bool {
+    private func hasDelivered(_ site: MetadataSite) -> Bool {
         let contributed = ProjectMetadataService.hasContribution(
-            from: service, projectFolder: project.folderURL)
-        guard service.lowercased().contains("iafd") else { return contributed }
+            from: site.displayName, projectFolder: project.folderURL)
+        guard site.isCredits else { return contributed }
         return contributed && ProjectMetadataService.hasSceneBreakdown(projectFolder: project.folderURL)
     }
 
-    private func note(for service: String, delivered: Bool) -> String {
-        let name = service.lowercased()
-        if name.contains("iafd") {
+    private func note(for site: MetadataSite, delivered: Bool) -> String {
+        if site.isCredits {
+            // The bar is higher for the credits source: rip names are built
+            // from the breakdown, so "matched but no scenes" is unfinished.
             if delivered { return "Scene breakdown imported" }
-            return ProjectMetadataService.hasContribution(from: service, projectFolder: project.folderURL)
+            return ProjectMetadataService.hasContribution(from: site.displayName,
+                                                          projectFolder: project.folderURL)
                 ? "Matched, but no scene breakdown — rip names need it"
                 : "No match yet — rip names come from this"
         }
-        if name.contains("empire") {
-            return delivered ? "Runtime, features and scene titles imported"
-                             : "Nothing imported — this is the only source for runtime and features"
-        }
-        return delivered ? "Release details and artwork imported" : "Nothing imported from here yet"
+        if delivered { return "Imported" }
+        let cost = site.definition.missingNote ?? "nothing imported from here yet"
+        return "Nothing yet — \(cost)"
     }
 
     /// One plugin, with whether it has actually delivered for this project.
@@ -393,6 +344,9 @@ final class MetadataBrowserController: NSObject, WKNavigationDelegate, WKUIDeleg
     private var shownURL: URL?
     /// The normalized title we're trying to exact-match on the results page.
     private var exactMatchTitle: String?
+    /// Which site that search ran against — its definition carries the
+    /// result selector and product-page shape.
+    private var exactMatchSite: MetadataSite?
     /// Set when navigation to a product page came from an exact match.
     private var autoIngestOnProduct = false
 
@@ -430,31 +384,37 @@ final class MetadataBrowserController: NSObject, WKNavigationDelegate, WKUIDeleg
         nil
     }
 
-    func searchMarketplace(title: String) {
-        var components = URLComponents(string: "https://www.adultdvdmarketplace.com/xcart/adult_dvd/dvd_search.php")!
-        components.queryItems = [.init(name: "type", value: "title"),
-                                 .init(name: "search", value: title)]
+    /// Search one site, all behavior from its definition: the search URL a
+    /// visible browser uses, and the gate endpoint requested FIRST so the
+    /// session carries the age-gate cookie before the real search loads.
+    /// Sites without a gate load the search directly.
+    func search(_ site: MetadataSite, title: String) {
+        let definition = site.definition
+        let template = definition.browser?.searchURL
+            ?? definition.search?.url ?? definition.searchURL
+        guard let template else {
+            // A definition that cannot search still opens its own front page
+            // rather than silently doing nothing.
+            if let landing = definition.landingURL.flatMap(URL.init(string:)) {
+                statusText = "\(site.displayName): browse to the DVD's page, then Use This Page"
+                webView.load(URLRequest(url: landing))
+            }
+            return
+        }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+?;,")
+        let query = title.addingPercentEncoding(withAllowedCharacters: allowed) ?? title
+        guard let url = URL(string: template.replacingOccurrences(of: "{query}", with: query))
+        else { return }
         exactMatchTitle = title
-        // Auto-pass the age gate (user-configured behavior): hit the
-        // disclaimer's action=enter URL first — it sets the session cookie —
-        // then load the real search.
-        pendingAfterGate = components.url
-        load("https://www.adultdvdmarketplace.com/xcart/adult_dvd/disclaimer.php?action=enter&site=us")
-    }
-
-    /// AdultEmpire gates on a click that sets a session cookie, exactly like
-    /// Marketplace's disclaimer — so it is passed the same way: request the
-    /// endpoint the button calls, then load the real search.
-    func searchAdultEmpire(title: String) {
-        // /dvd/search, not /allsearch and not /vod: this app catalogues DISCS.
-        // allsearch mixes in clips, scenes and performers, and the scraper
-        // definition's own entry point is /vod/search — streaming, which is a
-        // different catalogue with different titles.
-        var components = URLComponents(string: "https://www.adultdvdempire.com/dvd/search")!
-        components.queryItems = [.init(name: "q", value: title)]
-        exactMatchTitle = title
-        pendingAfterGate = components.url
-        load("https://www.adultdvdempire.com/Account/AgeConfirmation?ageConfirmationClicked=true")
+        exactMatchSite = site
+        statusText = "\(site.displayName) — search or click through, then Use This Page"
+        if let gate = definition.browser?.gateURL.flatMap(URL.init(string:)) {
+            pendingAfterGate = url
+            load(gate.absoluteString)
+        } else {
+            load(url.absoluteString)
+        }
     }
 
     private func showToast(_ message: String) {
@@ -465,79 +425,30 @@ final class MetadataBrowserController: NSObject, WKNavigationDelegate, WKUIDeleg
         }
     }
 
-    func searchIAFD(title: String) {
-        // .urlQueryAllowed leaves &, =, + and ? unescaped, which corrupts the
-        // query for any title containing them — same fix MetadataFetcher needed.
-        var allowed = CharacterSet.urlQueryAllowed
-        allowed.remove(charactersIn: "&=+?;,")
-        let query = title.addingPercentEncoding(withAllowedCharacters: allowed) ?? title
-        // Land on the site first, then search — exactly how the Marketplace
-        // flow passes its gate. Hitting results.asp cold gives Cloudflare a
-        // request with no session behind it, which is what was coming back
-        // as a strange half-page instead of results.
-        guard let results = URL(string: "https://www.iafd.com/results.asp?searchtype=comprehensive&searchstring=\(query)")
-        else { return }
-        // IAFD 403s a cold navigation from this web view, and its results are
-        // drawn by DataTables after the load event, so driving it by
-        // navigation was unreliable in two separate ways. Instead the page is
-        // FETCHED through BrowserSession — the session that already works
-        // for every other IAFD lookup — and then rendered here with its own
-        // URL as the base, so styling, links and "Use This Page" all behave
-        // as if we had navigated.
-        // Straight to the results page. Measured on this machine: a direct
-        // hit answers 21 KB with no challenge, while iafd.com's home page
-        // fails outright — the opposite of what it did on the previous IP, so
-        // whatever blocks it is address-based and moves around. Cookies are
-        // persistent (the DEFAULT data store, shared with BrowserSession),
-        // so a session earned anywhere carries over.
-        // NO auto-follow. This is a browser, like the Marketplace side: it
-        // lands on the results for the guessed title and the user drives from
-        // there — refine the search, click through, solve a Cloudflare check
-        // by hand if one appears. The old behaviour chased the matching movie
-        // page itself, polling for DataTables to render for up to 30 s, which
-        // is what made this feel like a stuck custom search instead of a web
-        // page. "Use This Page" lights up on any title page it reaches.
-        statusText = "IAFD — search or click through, then Use This Page"
-        load(results.absoluteString)
-    }
 
-    /// The movie link from a results page whose title matches (normalised),
-    /// or the only one when there is just one. Parsed in Swift so DataTables'
-    /// render timing cannot matter.
-    static func movieLink(in html: String, matching wanted: String) -> URL? {
-        func normalize(_ value: String) -> String {
-            value.lowercased().filter { $0.isLetter || $0.isNumber }
-        }
-        let want = normalize(wanted)
-        let pattern = #"<a\s+href="([^"]*title\.rme[^"]*)"[^>]*>([^<]+)</a>"#
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
-        var candidates: [(url: String, title: String)] = []
-        for match in regex.matches(in: html, range: NSRange(html.startIndex..., in: html)) {
-            guard let href = Range(match.range(at: 1), in: html),
-                  let text = Range(match.range(at: 2), in: html) else { continue }
-            candidates.append((String(html[href]), String(html[text])))
-        }
-        let hit = candidates.first { entry in
-            let found = normalize(entry.title)
-            // Series rule: an unnumbered first release equals its "1".
-            return found == want || found == want + "1" || found + "1" == want
-        } ?? (candidates.count == 1 ? candidates[0] : nil)
-        guard let hit else { return nil }
-        return URL(string: hit.url.hasPrefix("http") ? hit.url : "https://www.iafd.com/" + hit.url.drop { $0 == "/" })
-    }
 
-    /// Open the results row matching `wanted`. IAFD renders its results with
-    /// DataTables, which fills the table AFTER the load event — querying once
-    /// at didFinish always found an empty table and gave up. So it retries
-    /// for a few seconds, and stops early if the user browses elsewhere.
-    private func openIAFDMatch(_ wanted: String, attempt: Int = 0) {
-        guard webView.url?.path.lowercased().contains("results.asp") == true else { return }
+    /// Open the results row matching `wanted`. Some sites render results
+    /// AFTER the load event (DataTables fills the table late), so querying
+    /// once at didFinish always found an empty page and gave up — it retries
+    /// for a while instead, and stops early if the user browses elsewhere.
+    /// The selector is the definition's; the product-path regex keeps browse
+    /// links out of the candidates. Punctuation is dropped entirely, which
+    /// is what makes "The Lantern #17" and "The Lantern 17" the same disc —
+    /// and an unnumbered first release equals its "1", while explicit
+    /// numbers must match exactly.
+    private func openExactMatch(_ wanted: String, attempt: Int = 0) {
+        guard let site = exactMatchSite else { return }
+        let selector = site.definition.browser?.resultLinkSelector ?? "a[href]"
+        let productPath = site.definition.browser?.productPath ?? ""
         let script = """
         (() => {
           const wanted = \(String(reflecting: wanted));
+          const productPath = \(String(reflecting: productPath));
           const normalize = v => v.toLowerCase().replace(/[^a-z0-9]/g, '');
           const w = normalize(wanted);
-          const rows = [...document.querySelectorAll('a[href*="title.rme"]')];
+          const rows = [...document.querySelectorAll(\(String(reflecting: selector)))]
+            .filter(a => !productPath
+                         || new RegExp(productPath, 'i').test(new URL(a.getAttribute('href'), document.baseURI).pathname));
           const exact = rows.find(a => {
             const n = normalize(a.textContent);
             return n === w || n === w + '1' || n + '1' === w;
@@ -549,14 +460,17 @@ final class MetadataBrowserController: NSObject, WKNavigationDelegate, WKUIDeleg
         webView.evaluateJavaScript(script) { [weak self] result, _ in
             guard let self else { return }
             if let href = result as? String, !href.isEmpty, let movie = URL(string: href) {
-                self.statusText = "Opening the matching title…"
+                self.statusText = "Exact match, opening…"
+                // Whether landing there IMPORTS is onExactMatch's decision —
+                // nil when the user is browsing with auto-match off.
+                self.autoIngestOnProduct = true
                 self.webView.load(URLRequest(url: movie))
             } else if attempt < 40 {
-                // IAFD's results are slow AND DataTables-rendered; six
+                // Slow sites render results after the load event; six
                 // seconds of retries expired long before the rows existed.
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(750))
-                    self.openIAFDMatch(wanted, attempt: attempt + 1)
+                    self.openExactMatch(wanted, attempt: attempt + 1)
                 }
             } else {
                 self.showToast("Pick the right title from these results")
@@ -600,11 +514,15 @@ final class MetadataBrowserController: NSObject, WKNavigationDelegate, WKUIDeleg
             webView.load(URLRequest(url: next))
             return
         }
-        // Fallback: if the gate reappears mid-browse, click its ENTER link.
-        if let url = webView.url, url.path.contains("disclaimer.php"),
-           url.query?.contains("action=enter") != true {
+        // Fallback: if a gate reappears mid-browse, click through it — the
+        // gate URL and its click selector are the definition's to know.
+        if let url = webView.url,
+           let definition = ScraperEngine.shared.definition(for: url),
+           let selector = definition.browser?.gateClickSelector,
+           let gatePath = definition.browser?.gateURL.flatMap(URL.init(string:))?.path,
+           url.path == gatePath, url.query?.contains("action=") != true {
             webView.evaluateJavaScript(
-                #"document.querySelector('a[href*="action=enter"]')?.click()"#,
+                "document.querySelector('\(selector.replacingOccurrences(of: "'", with: "\\'"))')?.click()",
                 completionHandler: nil
             )
             return
@@ -615,67 +533,13 @@ final class MetadataBrowserController: NSObject, WKNavigationDelegate, WKUIDeleg
             onExactMatch?()
             return
         }
-        // IAFD results page → open the matching movie page so the user lands
-        // on the DVD itself, the way the Marketplace flow does. It stops
-        // there rather than importing: seeing the page is the point, and
-        // "Use This Page" lights up once it loads.
-        if let wanted = exactMatchTitle, let url = webView.url,
-           url.path.lowercased().contains("results.asp") {
-            exactMatchTitle = nil
-            openIAFDMatch(wanted)
-            return
-        }
         // Results page while an exact-match search is pending → look for the
         // one result whose title matches exactly (normalized) and open it.
-        //
-        // Two sites, one rule. AdultEmpire had NO branch here at all: the
-        // search loaded and nothing ever read it, so the 45-second timeout in
-        // autoFetchAdultEmpire was the only thing that ever happened and every
-        // disc logged "no exact match". Its product pages are /<id>/<slug>.html
-        // — the numeric id is what separates a title from the browse pages
-        // sharing the host.
-        if let wanted = exactMatchTitle, let url = webView.url {
-            let host = url.host?.lowercased() ?? ""
-            let selector: String?
-            if url.path.contains("dvd_search.php") {
-                selector = #"a[href*="dvd_view_"]"#
-            } else if host.contains("empire"), url.path.contains("/search") {
-                selector = #"a[href*=".html"]"#
-            } else {
-                selector = nil
-            }
-            guard let selector else { return }
+        // One rule for every site; the selector and the product-page shape
+        // come from the definition that ran the search.
+        if let wanted = exactMatchTitle, exactMatchSite != nil {
             exactMatchTitle = nil
-            let script = """
-            (() => {
-              const wanted = \(String(reflecting: wanted));
-              // Punctuation is dropped entirely, which is what makes
-              // "The Lantern #17" and "The Lantern 17" the same disc — the # is
-              // a house style, not part of the name.
-              const normalize = v => v.toLowerCase().replace(/[^a-z0-9]/g, '');
-              // Series rule: an unnumbered first release equals its "1"
-              // ("Title" ≡ "Title 1"); explicit numbers must match exactly.
-              const w = normalize(wanted);
-              const link = [...document.querySelectorAll('\(selector)')]
-                .filter(item => /^\\/\\d+\\/|dvd_view_/.test(new URL(item.getAttribute('href'), document.baseURI).pathname)
-                                || item.getAttribute('href').includes('dvd_view_'))
-                .find(item => {
-                  const n = normalize(item.textContent);
-                  return n === w || n === w + '1' || n + '1' === w;
-                });
-              return link ? new URL(link.getAttribute('href'), document.baseURI).href : '';
-            })()
-            """
-            webView.evaluateJavaScript(script) { [weak self] result, _ in
-                guard let self else { return }
-                if let href = result as? String, !href.isEmpty, let product = URL(string: href) {
-                    self.statusText = "Exact match, opening…"
-                    self.autoIngestOnProduct = true
-                    self.webView.load(URLRequest(url: product))
-                } else {
-                    self.showToast("Could Not Match Exactly")
-                }
-            }
+            openExactMatch(wanted)
         }
     }
 
@@ -691,126 +555,130 @@ final class MetadataBrowserController: NSObject, WKNavigationDelegate, WKUIDeleg
     }
 }
 
-enum MetadataSite: CaseIterable {
-    case marketplace, iafd, adultEmpire
+/// One importable metadata source: a scraper definition, seen the way the
+/// browser and the chooser need to see it. A struct over the REGISTRY, never
+/// an enum — an enum here is a list of sites compiled into an app whose
+/// whole point is that sites are data.
+struct MetadataSite: Hashable {
+    let definition: ScraperDefinition
 
-    var scraperFlag: String {
-        switch self {
-        case .marketplace: "--marketplace-html"
-        case .iafd: "--iafd-html"
-        case .adultEmpire: "--adultempire-html"
-        }
+    var displayName: String { definition.name }
+    var icon: String { definition.icon ?? "globe" }
+    var summary: String { definition.summary ?? "" }
+    /// The credits source: its movie page yields the scene breakdown that
+    /// rip names are built from.
+    var isCredits: Bool { definition.movie?.scenes != nil }
+    /// The chooser's visually-led button: the release-facts leader (lowest
+    /// priority number that isn't the credits source).
+    var isProminent: Bool {
+        !isCredits && definition.priority != nil
+            && definition.priority == Self.all.compactMap({ $0.isCredits ? nil : $0.definition.priority }).min()
     }
 
-    var label: String {
-        switch self {
-        case .marketplace: "Marketplace"
-        case .iafd: "IAFD"
-        case .adultEmpire: "AdultEmpire"
-        }
-    }
+    static func == (a: Self, b: Self) -> Bool { a.definition.name == b.definition.name }
+    func hash(into hasher: inout Hasher) { hasher.combine(definition.name) }
 
-    /// What the chooser calls it, and what a scraper definition has to be
-    /// named to mean this site.
-    var displayName: String {
-        switch self {
-        case .marketplace: "Adult DVD Marketplace"
-        case .iafd: "IAFD"
-        case .adultEmpire: "AdultEmpire"
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .marketplace: "bag"
-        case .iafd: "person.2"
-        case .adultEmpire: "film"
-        }
-    }
-
-    /// One sentence on what this source is actually for.
-    var summary: String {
-        switch self {
-        case .marketplace: "Printed release facts and the sleeve scan."
-        case .iafd: "The scene breakdown — who is in each scene."
-        case .adultEmpire: "Runtime, features, box art and named scenes."
-        }
-    }
-
-    private var hosts: [String] {
-        switch self {
-        case .marketplace: ["adultdvdmarketplace"]
-        case .iafd: ["iafd"]
-        case .adultEmpire: ["adultempire", "adultdvdempire"]
-        }
-    }
-
-    /// Is this URL a DVD's own page, rather than a search or a browse page?
-    private func isProductPage(_ url: URL) -> Bool {
-        switch self {
-        case .marketplace: url.path.contains("dvd_view")
-        case .iafd: url.path.lowercased().contains("title")
-        // AdultEmpire product pages are /<id>/<slug>.html — the id is what
-        // separates a title from the browse pages that share the host.
-        case .adultEmpire: url.path.range(of: #"^/\d+/"#, options: .regularExpression) != nil
-        }
+    /// Every importable source, in the order the chooser offers them: the
+    /// credits site leads (rip names come from it), then the facts sites
+    /// descending the merge order so the richest source sits nearest the
+    /// prominent button.
+    static var all: [MetadataSite] {
+        ScraperEngine.shared.definitions()
+            .filter { $0.movie != nil }
+            .map(MetadataSite.init(definition:))
+            .sorted {
+                ($0.isCredits ? 0 : 1, -($0.definition.priority ?? 0), $0.displayName)
+                    < ($1.isCredits ? 0 : 1, -($1.definition.priority ?? 0), $1.displayName)
+            }
     }
 
     /// The site this page belongs to, or nil if nothing here can import it.
-    ///
-    /// ONE list. The host rules used to live here as a hardcoded chain while
-    /// the chooser was built from `ScraperEngine.searchableNames()` — two lists
-    /// that could disagree, and did: a definition with a searchURL and a movie
-    /// scraper got a button, you could browse to its page, and "Use This Page"
-    /// stayed disabled forever because nothing mapped that host to a scraper
-    /// flag. A source you cannot import is not a source this window should
-    /// offer.
+    /// ONE list — the same registry the importer reads — so a definition
+    /// that loads is a definition whose pages "Use This Page" accepts.
     static func matching(_ url: URL) -> MetadataSite? {
-        guard let host = url.host?.lowercased() else { return nil }
-        return allCases.first { site in
-            site.hosts.contains { host.contains($0) } && site.isProductPage(url)
-        }
+        matching(url, among: ScraperEngine.shared.definitions())
     }
 
-    /// Named by a scraper definition, loosely — "IAFD", "IafdStreaming" and
-    /// "Adult DVD Marketplace" all have to land somewhere sensible.
+    static func matching(_ url: URL, among definitions: [ScraperDefinition]) -> MetadataSite? {
+        guard let host = url.host?.lowercased() else { return nil }
+        return definitions.first {
+            $0.movie != nil
+                && $0.hosts.contains { host == $0 || host.hasSuffix("." + $0) }
+                && $0.isProductPage(url)
+        }.map(MetadataSite.init(definition:))
+    }
+
+    /// Named by a scraper definition, loosely — a definition family
+    /// ("IAFD", "IafdStreaming") has to land somewhere sensible. Longest
+    /// normalized overlap wins, so a name containing another name's whole
+    /// text cannot be stolen by the shorter one.
     static func named(_ service: String) -> MetadataSite? {
-        let name = service.lowercased()
-        if name.contains("iafd") { return .iafd }
-        if name.contains("marketplace") || name.contains("adultdvd") && !name.contains("empire") {
-            return .marketplace
+        named(service, among: ScraperEngine.shared.definitions())
+    }
+
+    static func named(_ service: String, among definitions: [ScraperDefinition]) -> MetadataSite? {
+        func norm(_ value: String) -> String {
+            value.lowercased().filter { $0.isLetter || $0.isNumber }
         }
-        if name.contains("empire") { return .adultEmpire }
-        return nil
+        let wanted = norm(service)
+        guard !wanted.isEmpty else { return nil }
+        return definitions.filter { $0.movie != nil }
+            .filter { wanted.contains(norm($0.name)) || norm($0.name).contains(wanted) }
+            .max { norm($0.name).count < norm($1.name).count }
+            .map(MetadataSite.init(definition:))
     }
 }
 
 #if DEBUG
 extension MetadataSite {
-    /// The naming rule is subtle enough to break silently: "adultdvdempire"
-    /// contains BOTH "adultdvd" and "empire", and Swift binds && tighter than
-    /// ||, so the marketplace branch has to exclude empire explicitly. Asserts
-    /// the mapping — a relationship — never a display string.
+    /// The routing rules are subtle enough to break silently, so they are
+    /// pinned against SYNTHETIC definitions: one name containing another
+    /// whole name, and product-page shapes per site. Relationships, never
+    /// display strings.
     static func routingSelfTest() {
-        assert(named("IAFD") == .iafd)
-        assert(named("IafdStreaming") == .iafd)
-        assert(named("Adult DVD Marketplace") == .marketplace)
-        assert(named("adultdvdmarketplace") == .marketplace)
-        assert(named("AdultEmpire") == .adultEmpire)
-        assert(named("adultdvdempire") == .adultEmpire,
-               "adultdvdempire contains 'adultdvd' and must not read as Marketplace")
-        assert(named("AdultFilmDatabase") == nil,
-               "a site with no scraper flag maps to no site")
+        func def(_ json: String) -> ScraperDefinition {
+            try! JSONDecoder().decode(ScraperDefinition.self, from: Data(json.utf8))
+        }
+        let credits = def(#"""
+        { "name": "SampleDB", "hosts": ["sampledb.test"], "priority": 30,
+          "movie": { "scenes": { "rows": "//tr", "number": "./td[1]", "performers": "./td[2]" } },
+          "browser": { "productPath": "title" } }
+        """#)
+        let shop = def(#"""
+        { "name": "Sample DVD Shop", "hosts": ["sampledvdshop.test"], "priority": 20,
+          "movie": { "title": { "xpath": "//h1" } },
+          "browser": { "productPath": "dvd_view" } }
+        """#)
+        let empire = def(#"""
+        { "name": "SampleDVDEmpireShop", "hosts": ["sampledvdempireshop.test", "sampleempire.test"], "priority": 10,
+          "movie": { "title": { "xpath": "//h1" } },
+          "browser": { "productPath": "^/\\d+/" } }
+        """#)
+        let defs = [shop, empire, credits]
 
-        // A product page is recognised; a search or browse page is not — that
-        // difference is what enables Use This Page.
+        // Loose naming: a name CONTAINING another whole name must not be
+        // stolen by the shorter one — longest overlap wins.
+        assert(named("SampleDB", among: defs)?.displayName == "SampleDB")
+        assert(named("SampleDBStreaming", among: defs)?.displayName == "SampleDB")
+        assert(named("sampledvdshop", among: defs)?.displayName == "Sample DVD Shop")
+        assert(named("SampleDVDEmpireShop", among: defs)?.displayName == "SampleDVDEmpireShop",
+               "the long name contains the short one and must keep itself")
+        assert(named("Nowhere", among: defs) == nil)
+
+        // A product page is recognised; a search or browse page is not —
+        // that difference is what enables Use This Page.
         func url(_ s: String) -> URL { URL(string: s)! }
-        assert(matching(url("https://www.adultdvdempire.com/1392237/x.html")) == .adultEmpire)
-        assert(matching(url("https://www.adultdvdempire.com/dvd/search?q=x")) == nil)
-        assert(matching(url("https://www.adultdvdmarketplace.com/dvd_view_30743.html")) == .marketplace)
-        assert(matching(url("https://www.adultdvdmarketplace.com/dvd_search.php")) == nil)
-        assert(matching(url("https://www.iafd.com/title.rme/id=abc")) == .iafd)
-        assert(matching(url("https://example.com/1/x.html")) == nil)
+        assert(matching(url("https://www.sampledvdempireshop.test/1392237/x.html"), among: defs)?.displayName == "SampleDVDEmpireShop")
+        assert(matching(url("https://www.sampledvdempireshop.test/dvd/search?q=x"), among: defs) == nil)
+        assert(matching(url("https://www.sampledvdshop.test/dvd_view_30743.html"), among: defs)?.displayName == "Sample DVD Shop")
+        assert(matching(url("https://www.sampledvdshop.test/dvd_search.php"), among: defs) == nil)
+        assert(matching(url("https://www.sampledb.test/title.rme/id=abc"), among: defs)?.displayName == "SampleDB")
+        assert(matching(url("https://example.com/1/x.html"), among: defs) == nil)
+
+        // The chooser derives everything: credits first, richest facts
+        // source prominent — from priorities, never from names.
+        let sites = defs.filter { $0.movie != nil }.map(MetadataSite.init(definition:))
+        assert(sites.first(where: \.isCredits)?.displayName == "SampleDB")
     }
 }
 #endif

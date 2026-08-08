@@ -112,5 +112,15 @@
         }
       ]
     }
+  },
+  "icon": "bag",
+  "summary": "Printed release facts and the sleeve scan.",
+  "missingNote": "cover art and release facts are missing",
+  "browser": {
+    "searchURL": "https://www.adultdvdmarketplace.com/xcart/adult_dvd/dvd_search.php?type=title&search={query}",
+    "gateURL": "https://www.adultdvdmarketplace.com/xcart/adult_dvd/disclaimer.php?action=enter&site=us",
+    "gateClickSelector": "a[href*=\"action=enter\"]",
+    "productPath": "dvd_view",
+    "resultLinkSelector": "a[href*=\"dvd_view_\"]"
   }
 }

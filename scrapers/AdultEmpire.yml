@@ -248,3 +248,15 @@ driver:
           Value: "" # replace with your account etoken
           Path: "/"
 # Last Updated September 17, 2025
+
+# Also not Stash keys: this app's display identity and visible-browser
+# behavior. /dvd/search, not /vod and not /allsearch — this app catalogues
+# DISCS, and the definition's own sceneByName entry point is streaming.
+icon: film
+summary: Runtime, features, box art and named scenes.
+missingNote: runtime, features and scene titles are missing
+browser:
+  searchURL: https://www.adultdvdempire.com/dvd/search?q={query}
+  gateURL: https://www.adultdvdempire.com/Account/AgeConfirmation?ageConfirmationClicked=true
+  productPath: "^/\\d+/"
+  resultLinkSelector: a[href*=".html"]

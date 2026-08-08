@@ -1,28 +1,45 @@
 {
   "name": "IAFD",
   "priority": 30,
-  "hosts": ["iafd.com"],
+  "hosts": [
+    "iafd.com"
+  ],
   "landingURL": "https://www.iafd.com/",
   "searchURL": "https://www.iafd.com/results.asp?searchtype=comprehensive&searchstring={query}",
   "search": {
     "url": "https://www.iafd.com/results.asp?searchtype=comprehensive&searchstring={query}",
     "queryTransforms": [
-      { "regex": "&", "with": " and " },
-      { "regex": "[^\\p{L}\\p{N} '-]", "with": " " }
+      {
+        "regex": "&",
+        "with": " and "
+      },
+      {
+        "regex": "[^\\p{L}\\p{N} '-]",
+        "with": " "
+      }
     ],
-    "readyMarkers": ["comprehensive search results", "id=\"titleresult\""],
+    "readyMarkers": [
+      "comprehensive search results",
+      "id=\"titleresult\""
+    ],
     "rows": "//table[@id='titleresult']//tr[.//a[contains(@href,'title.rme')]]",
     "title": ".//a[contains(@href,'title.rme')]",
     "href": ".//a[contains(@href,'title.rme')]/@href",
     "year": "./td"
   },
   "person": {
-    "name": { "xpath": "//h1" },
-    "headshot": { "xpath": "//img[contains(@src,'/headshots/')]/@src" },
+    "name": {
+      "xpath": "//h1"
+    },
+    "headshot": {
+      "xpath": "//img[contains(@src,'/headshots/')]/@src"
+    },
     "facts": {
       "labels": "//p[@class='bioheading']",
       "value": "./following-sibling::*[1][self::p or self::div][@class='biodata']",
-      "absentMarkers": ["No data"]
+      "absentMarkers": [
+        "No data"
+      ]
     },
     "credits": {
       "rows": "//table[@id='personal']//tr[.//a[contains(@href,'title.rme')]]",
@@ -36,28 +53,56 @@
   "movie": {
     "title": {
       "xpath": "//h1",
-      "postProcess": [{ "regex": "\\s*\\(\\d{4}\\)\\s*$", "with": "" }]
+      "postProcess": [
+        {
+          "regex": "\\s*\\(\\d{4}\\)\\s*$",
+          "with": ""
+        }
+      ]
     },
     "year": {
       "xpath": "//h1",
-      "postProcess": [{ "regex": "^.*\\((\\d{4})\\).*$", "with": "$1" }]
+      "postProcess": [
+        {
+          "regex": "^.*\\((\\d{4})\\).*$",
+          "with": "$1"
+        }
+      ]
     },
     "studio": [
-      { "xpath": "//p[@class='bioheading'][contains(text(),'Distributor')]/following-sibling::p[1]" },
-      { "xpath": "//p[@class='bioheading'][contains(text(),'Studio')]/following-sibling::p[1]" }
+      {
+        "xpath": "//p[@class='bioheading'][contains(text(),'Distributor')]/following-sibling::p[1]"
+      },
+      {
+        "xpath": "//p[@class='bioheading'][contains(text(),'Studio')]/following-sibling::p[1]"
+      }
     ],
     "cast": {
       "rows": "//div[@class='castbox']",
       "name": ".//a",
       "headshot": ".//img[@class='headshot']/@src",
       "person": ".//a[contains(@href,'person.rme')]/@href",
-      "maleMarkers": ["gender=m", "_m_"],
-      "femaleMarkers": ["gender=f", "_f_"]
+      "maleMarkers": [
+        "gender=m",
+        "_m_"
+      ],
+      "femaleMarkers": [
+        "gender=f",
+        "_f_"
+      ]
     },
     "scenes": {
       "rows": "//div[@id='sceneinfo']//tr[td]",
       "number": "./td[1]",
       "performers": "./td[2]"
     }
+  },
+  "icon": "person.2",
+  "summary": "The scene breakdown — who is in each scene.",
+  "missingNote": "the scene breakdown and performers are missing",
+  "browser": {
+    "searchURL": "https://www.iafd.com/results.asp?searchtype=comprehensive&searchstring={query}",
+    "productPath": "title",
+    "resultLinkSelector": "a[href*=\"title.rme\"]"
   }
 }

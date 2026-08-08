@@ -353,8 +353,10 @@ final class ConversionViewModel {
         guard !coverRefreshing.contains(folder) else { return }
         coverRefreshing.insert(folder)
         Task { @MainActor in
-            log("Cover: asking Adult DVD Marketplace for \(project.title)'s artwork…")
-            let miss = await autoFetchMarketplace(for: project)
+            let coverSite = factsSites.first
+            log("Cover: asking \(coverSite?.displayName ?? "the facts sites") for \(project.title)'s artwork…")
+            let miss = coverSite == nil ? "no facts plugin installed"
+                : await autoFetchFacts(coverSite!, for: project)
             coverRefreshing.remove(folder)
             if let miss {
                 log("Cover: \(miss)", level: .warning)
@@ -910,7 +912,7 @@ final class ConversionViewModel {
     /// those leads to a page whose "Use This Page" never enables, because
     /// nothing maps its host to a scraper flag. Definitions still do their
     /// real job: MetadataFetcher parses with them, and they resolve hosts.
-    var metadataServices: [String] { MetadataSite.allCases.map(\.displayName) }
+    var metadataServices: [String] { MetadataSite.all.map(\.displayName) }
 
     /// Take an exact title match without asking.
     ///
@@ -1031,15 +1033,18 @@ final class ConversionViewModel {
         let folder = project.folderURL
         Task { @MainActor in
             log("Metadata: searching every source for \(project.title)…")
-            let marketplace = await autoFetchMarketplace(for: project)
-            var refreshed = projects.first { $0.folderURL == folder } ?? project
-            await autoFetchAdultEmpire(for: refreshed)
-            refreshed = projects.first { $0.folderURL == folder } ?? refreshed
+            var facts: String?
+            var refreshed = project
+            for site in factsSites {
+                let miss = await autoFetchFacts(site, for: refreshed)
+                if facts == nil { facts = miss }
+                refreshed = projects.first { $0.folderURL == folder } ?? refreshed
+            }
             noteDiscFeatures(of: refreshed)
             let iafd = await autoFetchIAFD(for: refreshed)
             ProjectMetadataService.invalidate(folder)
-            noteMetadataGaps(for: folder, marketplace: marketplace, iafd: iafd)
-            if marketplace == nil && iafd == nil {
+            noteMetadataGaps(for: folder, marketplace: facts, iafd: iafd)
+            if facts == nil && iafd == nil {
                 log("Metadata: both sources matched \(project.title)")
             }
             refreshProject(refreshed)
@@ -2329,7 +2334,13 @@ final class ConversionViewModel {
                 async let scanned: Void = {
                     if needsScan { await self.scanSourceAsync(current, force: forceScan) }
                 }()
-                async let looked: String? = { needsMetadata ? await self.autoFetchMarketplace(for: current) : nil }()
+                async let looked: String? = {
+                    guard needsMetadata else { return nil }
+                    guard let leader = self.factsSites.first else {
+                        return "no facts plugin installed — release facts and cover art need one"
+                    }
+                    return await self.autoFetchFacts(leader, for: current)
+                }()
                 let (_, marketMiss) = await (scanned, looked)
                 marketplaceReason = marketMiss
                 current = projects.first { $0.folderURL == folder } ?? current
@@ -2351,15 +2362,18 @@ final class ConversionViewModel {
             let wantsMetadata = plan.runs(.metadata, auto: current.metadataMD == nil
                 || ProjectMetadataService.read(projectFolder: folder)?.hasUsableBreakdown != true)
             if wantsMetadata {
-                beginStep(.metadata, "Searching AdultEmpire, then IAFD…", for: folder, expected: 60)
+                beginStep(.metadata, "Searching the metadata sources…", for: folder, expected: 60)
                 job?.advance(step: 2, progress: 0)
                 // Where the readiness check is finally needed. Started once
                 // when the batch began; by now it has almost always finished,
                 // and if it hasn't this is the step that genuinely cannot go
                 // without it.
                 await readinessCheck?.value
-                await autoFetchAdultEmpire(for: current)
-                if stopped() { return }
+                for site in factsSites.dropFirst() {
+                    await autoFetchFacts(site, for: current)
+                    if stopped() { return }
+                    current = projects.first { $0.folderURL == folder } ?? current
+                }
                 current = projects.first { $0.folderURL == folder } ?? current
                 noteDiscFeatures(of: current)
                 let reason = await autoFetchIAFD(for: current)
@@ -2518,22 +2532,23 @@ final class ConversionViewModel {
         }
     }
 
-    /// Headless Marketplace lookup: the same browser controller the sheet
+    /// Headless facts-site lookup: the same browser controller the sheet
     /// uses, driven off-screen. Its exact-match rule navigates to the
-    /// product page and hands the HTML to the scraper; anything less than an
-    /// exact match is left for the user.
+    /// product page and hands the HTML to the importer; anything less than
+    /// an exact match is left for the user. One leg for every facts site —
+    /// which sites run, and what a miss costs, is the definitions' to say.
     @MainActor
     @discardableResult
-    func autoFetchMarketplace(for project: DVDProject) async -> String? {
-        let site = "Marketplace"
+    func autoFetchFacts(_ site: MetadataSite, for project: DVDProject) async -> String? {
+        let name = site.displayName
         let controller = MetadataBrowserController()
         // Switched off in the Find Metadata chooser: the automatic legs write
         // nothing at all. Organize still tidies, scans and reports the gap, so
         // the project lands in the Needs Attention list with its lookup left
         // for a person — which is the whole point of turning it off.
         guard metadataAutoMatch else {
-            log("\(site): automatic matching is off — \(project.title) left for Find Metadata")
-            return "\(site) skipped — automatic matching is off; use Find Metadata to pick the page"
+            log("\(name): automatic matching is off — \(project.title) left for Find Metadata")
+            return "\(name) skipped — automatic matching is off; use Find Metadata to pick the page"
         }
         var finished = false
         var missed = false
@@ -2544,13 +2559,13 @@ final class ConversionViewModel {
                     // silently is one you only discover by noticing the cast
                     // is somebody else's, and metadata.md is never overwritten
                     // — so a wrong match is expensive to walk back.
-                    self?.log("\(site) matched \(project.title) → "
+                    self?.log("\(name) matched \(project.title) → "
                               + (controller.currentURL?.absoluteString ?? "?"))
                     await self?.importMetadata(from: controller, into: project)
                     if !finished { finished = true; continuation.resume() }
                 }
             }
-            controller.searchMarketplace(title: project.title)
+            controller.search(site, title: project.title)
             // A search that never resolves must not stall the pipeline — and
             // must not ignore Cancel for 45 seconds either.
             Task { @MainActor in
@@ -2558,9 +2573,9 @@ final class ConversionViewModel {
                 if !finished {
                     finished = true
                     if !matched, self.isOrganizeCancelled(project.folderURL) {
-                        self.log("Marketplace: stopped for \(project.title)", level: .warning)
+                        self.log("\(name): stopped for \(project.title)", level: .warning)
                     } else {
-                        self.log("Marketplace: no exact match for \(project.title) — use Find Metadata to pick",
+                        self.log("\(name): no exact match for \(project.title) — use Find Metadata to pick",
                                  level: .warning)
                         missed = true
                     }
@@ -2570,62 +2585,14 @@ final class ConversionViewModel {
             }
         }
         return missed
-            ? "Adult DVD Marketplace found no exact match — cover art and release facts are missing"
+            ? "\(name) found no exact match — \(site.definition.missingNote ?? "its facts are missing")"
             : nil
     }
 
-    /// Headless AdultEmpire lookup, same shape as the Marketplace one.
-    ///
-    /// Worth its own leg rather than folding into Marketplace's: it is the
-    /// only source that knows the disc's real runtime, its production year as
-    /// distinct from its release date, and — from its Features list — which
-    /// extra titles the disc carries.
-    @MainActor
-    @discardableResult
-    func autoFetchAdultEmpire(for project: DVDProject) async -> String? {
-        let site = "AdultEmpire"
-        let controller = MetadataBrowserController()
-        // Switched off in the Find Metadata chooser: the automatic legs write
-        // nothing at all. Organize still tidies, scans and reports the gap, so
-        // the project lands in the Needs Attention list with its lookup left
-        // for a person — which is the whole point of turning it off.
-        guard metadataAutoMatch else {
-            log("\(site): automatic matching is off — \(project.title) left for Find Metadata")
-            return "\(site) skipped — automatic matching is off; use Find Metadata to pick the page"
-        }
-        var finished = false
-        var missed = false
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            controller.onExactMatch = { [weak self] in
-                Task { @MainActor in
-                    // Say WHICH page it took. An automatic match that writes
-                    // silently is one you only discover by noticing the cast
-                    // is somebody else's, and metadata.md is never overwritten
-                    // — so a wrong match is expensive to walk back.
-                    self?.log("\(site) matched \(project.title) → "
-                              + (controller.currentURL?.absoluteString ?? "?"))
-                    await self?.importMetadata(from: controller, into: project)
-                    if !finished { finished = true; continuation.resume() }
-                }
-            }
-            controller.searchAdultEmpire(title: project.title)
-            Task { @MainActor in
-                let matched = await self.waitForLookup(project.folderURL, seconds: 45) { finished }
-                if !finished {
-                    finished = true
-                    if !matched, self.isOrganizeCancelled(project.folderURL) {
-                        self.log("AdultEmpire: stopped for \(project.title)", level: .warning)
-                    } else {
-                        self.log("AdultEmpire: no exact match for \(project.title)", level: .warning)
-                        missed = true
-                    }
-                    controller.stop()
-                    continuation.resume()
-                }
-            }
-        }
-        return missed ? "AdultEmpire found no exact match — runtime, features and scene titles are missing" : nil
-    }
+    /// The facts sites in merge order (richest last so its import lands on a
+    /// project the earlier ones already filled), and the leader for flows
+    /// that want ONE facts lookup.
+    var factsSites: [MetadataSite] { MetadataSite.all.filter { !$0.isCredits } }
 
     // MARK: - Project event log
 
@@ -4883,7 +4850,10 @@ final class ConversionViewModel {
         else { return }
         // Aimed at the site that came up short. The breakdown is the half rip
         // naming depends on, so it wins when both are missing.
-        let service = (breakdownMissing ? MetadataSite.iafd : .marketplace).displayName
+        guard let target = breakdownMissing
+            ? MetadataSite.all.first(where: \.isCredits)
+            : factsSites.first else { return }
+        let service = target.displayName
         log("Metadata: opening \(service) for \(project.title) — "
             + "the automatic pass came up short")
         metadataBrowserService = service

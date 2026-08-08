@@ -301,12 +301,16 @@ final class AutomationServer: @unchecked Sendable {
             guard let title = args["title"] as? String else {
                 return ("400 Bad Request", ["error": "title required"])
             }
-            let wantsIAFD = (args["site"] as? String) != "marketplace"
+            let requested = args["site"] as? String
             let seconds = (args["wait"] as? Double) ?? 20
             let report = await MainActor.run { () -> MetadataBrowserController in
                 let controller = MetadataBrowserController()
-                if wantsIAFD { controller.searchIAFD(title: title) }
-                else { controller.searchMarketplace(title: title) }
+                // Named site if the caller asked for one, else the credits
+                // source — the registry decides what those are.
+                let site = requested.flatMap { MetadataSite.named($0) }
+                    ?? MetadataSite.all.first(where: \.isCredits)
+                    ?? MetadataSite.all.first
+                if let site { controller.search(site, title: title) }
                 return controller
             }
             try? await Task.sleep(for: .seconds(seconds))

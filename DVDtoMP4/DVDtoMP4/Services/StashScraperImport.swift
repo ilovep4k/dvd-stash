@@ -88,6 +88,20 @@ enum StashScraperImport {
         if let click = top["driver"]?["clicks"]?.asList.first?["xpath"]?.string, !click.isEmpty {
             definition.landingURL = "https://" + (hosts.first ?? "")
         }
+        // Not Stash keys either — Stash ignores what it doesn't know — so a
+        // vendored community file can carry this app's display identity and
+        // browser behavior without stopping being a valid Stash file.
+        definition.slug = top["slug"]?.string
+        definition.icon = top["icon"]?.string
+        definition.summary = top["summary"]?.string
+        definition.missingNote = top["missingNote"]?.string
+        if let browser = top["browser"]?.map, !browser.isEmpty {
+            definition.browser = .init(searchURL: browser["searchURL"]?.string,
+                                       gateURL: browser["gateURL"]?.string,
+                                       gateClickSelector: browser["gateClickSelector"]?.string,
+                                       productPath: browser["productPath"]?.string,
+                                       resultLinkSelector: browser["resultLinkSelector"]?.string)
+        }
         return (definition, nil)
     }
 

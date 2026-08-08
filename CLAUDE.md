@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-DVDtoMP4 is a macOS SwiftUI application (and companion Python CLI) that converts DVD ISOs to H.265 MP4 files with scene detection and QTGMC deinterlacing. It also supports dropping video files (MKV, MP4, AVI, etc.) for manual scene marking with IAFD metadata integration.
+DVDtoMP4 is a macOS SwiftUI application (and companion Python CLI) that converts DVD ISOs to H.265 MP4 files with scene detection and QTGMC deinterlacing. It also supports dropping video files (MKV, MP4, AVI, etc.) for manual scene marking with metadata-plugin integration.
 
 ## Architecture
 
@@ -372,47 +372,61 @@ seen from another machine. Nothing is deleted; the masters stay.
 
 Video files dropped onto the app open the **Scene Marker Editor** (pipeline 2). ISO files and VIDEO_TS directories route to pipeline 1.
 
-## IAFD Integration
+## Metadata Plugins (the scraper engine)
 
-The app fetches movie metadata by scraping IAFD (Internet Adult Film Database) directly — no AI, no API key:
-- The scene editor's lookup sheet pre-fills a title guess from the filename (strips performer names, disc/fps/format tags per the library's `Title - Performer - tags` convention); the user edits it and clicks Search
-- `IAFDService.search` fetches `results.asp` and parses the `<table id="titleresult">` rows (title, year, movie URL) with NSRegularExpression; results show in a clickable list, or the user pastes a movie URL directly
-- `IAFDService.fetchMetadata` scrapes the movie page: `<h1>Title (Year)</h1>`, Distributor/Studio biodata pairs, female cast (castbox anchors with `/gender=f/` in the URL), and "Scene Breakdowns" `<li>` entries
-- This metadata drives output filenames: `{title} ({year}) - {performer} - Scene N, {resolution}.{ext}`
-- IAFD page fetches ride `IAFDBrowserSession` by default (settings toggle):
-  one hidden WKWebView, persistent default cookie store (shared with the
-  visible metadata browser), serialized loads with a 2 s gap, Cloudflare JS
-  checks wait up to 25 s to self-clear; an interactive challenge throws with
-  "open Find Metadata once". Cookies sync to HTTPCookieStorage.shared so
-  headshot downloads ride the same session. Movie pages cache 30 days in
-  App Support/DVDtoMP4/iafd-cache (challenge pages never cached). Legacy
-  direct URLSession path (browser-like headers) remains as the opt-out —
-  Cloudflare now tends to 403 it
-- Caveat: this Mac's Tailscale DNS null-routes iafd.com (adult filter) — lookups need that unblocked (Tailscale admin DNS config or manual DNS)
+The app ships EMPTY: the binary carries `ScraperEngine` and zero site
+knowledge. Every site it can read — search, movie pages, person pages,
+artwork, browser behavior — is a declarative definition file (JSON, or a
+Stash CommunityScrapers YAML read as downloaded) that installs from a plugins
+repo. No executable plugins: a definition is selectors and regexes, so a bad
+one can misparse a page but can't run code, which is what makes installing
+from the internet acceptable.
 
-Two things about IAFD's search that each cost a failed lookup to learn, and
-which look like app bugs until you know them (both are written into Settings ›
-Metadata Plugins so they aren't only in code):
-- **Commas are REMOVED, not escaped.** "Games, Gags, and Giggles" returns
-  nothing; without the commas it returns 11 hits. Percent-encoding the comma —
-  what a correct URL builder does — preserves the zero results.
-- **Results are drawn by DataTables after load.** The server sends rows as
-  `<td><a …>`; the browser then decorates the sorted column as
-  `<td class="sorting_1">`. The old row regex required a bare `<td>`, so it
-  matched a URLSession fetch and matched NOTHING once the transport became a
-  real browser handing back the live DOM — every search reported zero results,
-  including titles with exactly one hit. `parseSearchResults` now parses row by
-  row and asks only for a `title.rme` link plus a 4-digit year, and is pinned
-  by a DEBUG self-test against BOTH shapes of real captured markup.
-
-`BrowserSession` carries a readiness STATE (`unknown/ready/challenged`) and
-`fetchHTML(from:until:)` takes a predicate: a search waits for the results
-heading or the table, a movie page waits for its `<h1>`. That predicate is what
-makes "still loading", "genuinely absent" and "challenged" three different
-answers instead of one empty list. `checkReadiness()` is asked ONCE before an
-organize batch, never per lookup, and a challenged session degrades rather than
-blocks — boundaries, thumbnails and cuts all proceed, only performer names are
-missing, and scenes can be renamed from the breakdown later.
+- `ScraperEngine` loads definitions from App Support/DVDtoMP4/scrapers (the
+  install folder) then `AppSettings.toolRoots` (dev checkout). The bundle is
+  deliberately NOT a search path. Files that fail to load are surfaced with
+  reasons in Settings, never swallowed.
+- A definition carries: `movie` (title/year/studio/cast/scenes/fields/artwork
+  xpaths), `search` (results-page xpaths, readiness markers, and
+  queryTransforms — the measured search quirks like commas-removed and
+  ampersand-spelled-out live as DATA), `person` (facts with absent-markers,
+  credits, headshot), `browser` (visible-browser search URL, age-gate URL +
+  reappear click selector, product-path regex, result-link selector), plus
+  display identity (`icon`, `summary`, `missingNote`), `priority` (merge
+  order), and `slug` (per-source filename, so `scraper-adm.md` on disk stays
+  claimed). Parsing runs on the tidied DOM (XMLDocument), immune to the
+  DataTables `sorting_1` decoration that broke string parsers via a real
+  browser.
+- Roles are CAPABILITIES, never names: the credits site is "can search and
+  yields scenes" (`creditsDefinition`); the facts sites are everything else,
+  iterated in priority order. `MetadataSite` is a struct over a definition —
+  the chooser, its order, and the prominent button are all derived.
+- `MetadataImport` is the ONE writer (the vendored python retired): per-source
+  `Metadata/scraper-<slug>.md`, metadata.md's `## Sources` block
+  (replace-not-append, idempotent), the credits section via `saveCredits`
+  (append-only — an existing metadata.md is never rewritten), covers staged
+  as `cover-front.incoming.*` beside one the user liked. Saved pages import
+  as one batch (parse everything, then write) with the definition sniffed
+  from the markup and the URL recovered from the canonical link.
+- `ScraperPluginManager` + `PluginManagerView` (Settings › Metadata Plugins
+  and the one-time welcome sheet): `AppSettings.pluginSource` accepts
+  owner/repo or a github.com folder URL, listed via the contents API — the
+  listing's git blob sha is the update check, no index file, no version
+  keys. Definitions are validated BEFORE landing.
+- Zero plugins DEGRADES, never blocks: Find Metadata's chooser becomes the
+  install panel, Organize skips its metadata step with a Needs Attention
+  reason, `MetadataFetcher` throws a clean noPlugin error, and the web
+  viewer's relay returns the same message.
+- Read-forever compatibility, deliberately kept: the legacy `## IAFD`
+  heading constant (every existing metadata.md), the `iafdLink` JSON key and
+  `Performer.iafd` coding key (the iOS viewer decodes field by field). Do
+  not "clean up" these literals — they are on-disk/wire formats, not site
+  knowledge.
+- `BrowserSession` (persistent hidden WKWebView, challenge-tolerant, 2s
+  pacing, 30-day `ScrapedPageCache`) probes readiness against the credits
+  definition's own landing URL and syncs cookies for installed hosts only.
+- Caveat: this Mac's Tailscale DNS null-routes the credits site (adult
+  filter) — lookups need that unblocked.
 
 ## Automation & Library Cache
 

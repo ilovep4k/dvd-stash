@@ -332,8 +332,7 @@ final class AutomationServer: @unchecked Sendable {
                             "status": report.statusText,
                             "onProductPage": report.onProductPage,
                             "dom": probe,
-                            "site": report.currentSite == nil ? "none"
-                                : (report.currentSite == .iafd ? "iafd" : "marketplace")])
+                            "site": report.currentSite?.displayName ?? "none"])
             }
 
         // What does a page actually look like to the app's browser? Reports
@@ -375,7 +374,7 @@ final class AutomationServer: @unchecked Sendable {
             do {
                 let hits = try await MetadataFetcher().search(title: title)
                 return ("200 OK", ["query": title,
-                                   "sent": MetadataFetcher.searchQuery(for: title),
+                                   "sent": ScraperEngine.shared.creditsDefinition.flatMap { ScraperEngine.searchURL(for: title, definition: $0)?.absoluteString } ?? "",
                                    "count": hits.count,
                                    "results": hits.prefix(10).map {
                                        ["title": $0.title, "year": $0.year ?? 0, "url": $0.url]
@@ -403,8 +402,9 @@ final class AutomationServer: @unchecked Sendable {
                   let html = args["html"] as? String else {
                 return ("400 Bad Request", ["error": "project + html required"])
             }
-            let site: MetadataSite = (args["site"] as? String) == "iafd" ? .iafd : .marketplace
-            await vm.importMetadataFile(URL(fileURLWithPath: html), site: site, project: project)
+            // "site" is accepted for compatibility and ignored — the page
+            // itself says which definition claims it.
+            await vm.importMetadataFile(URL(fileURLWithPath: html), project: project)
             return ("200 OK", ["ok": true])
 
         default:

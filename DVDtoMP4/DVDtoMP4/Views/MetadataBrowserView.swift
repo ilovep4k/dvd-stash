@@ -817,14 +817,10 @@ extension MetadataSite {
 
 enum MetadataBrowserError: LocalizedError {
     case emptyPage
-    case unsupportedPage
-    case scraperMissing
 
     var errorDescription: String? {
         switch self {
         case .emptyPage: "The page returned no HTML."
-        case .unsupportedPage: "Navigate to a DVD's page on IAFD or Adult DVD Marketplace first."
-        case .scraperMissing: "metadata-scraper.py not found in organize-dvd-collection/scripts."
         }
     }
 }

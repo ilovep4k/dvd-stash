@@ -9,7 +9,7 @@ import SwiftUI
 struct PerformerPageView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(ConversionViewModel.self) private var viewModel
-    let person: IAFDPerson
+    let person: ScrapedPerson
 
     var body: some View {
         VStack(spacing: 0) {

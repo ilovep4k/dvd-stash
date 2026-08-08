@@ -81,6 +81,9 @@ struct ScraperDefinition: Codable {
         let rows: String
         let name: String
         var headshot: String?
+        /// The performer's own page, when the row links one — kept
+        /// library-wide against the name.
+        var person: String?
         /// Substrings that mark a row male.
         var maleMarkers: [String]?
         /// Substrings that mark a row female. A row matching NEITHER list is
@@ -186,27 +189,47 @@ enum ScraperEngineError: LocalizedError {
     }
 }
 
+/// Fetch and read one performer's page with whichever definition claims it.
+/// The page rides `BrowserSession` because such sites tend to be
+/// challenge-gated — plain URLSession gets a 403.
+enum PersonScraper {
+    static func fetch(_ url: URL) async throws -> ScrapedPerson {
+        // Wait for the NAME, not for the body: an interstitial is a complete
+        // page too, and "we got HTML" is not "we got the person".
+        let html = try await BrowserSession.shared.fetchHTML(from: url) {
+            $0.range(of: #"<h1"#, options: .caseInsensitive) != nil
+        }
+        guard let person = ScraperEngine.shared.parsePerson(html: html, url: url) else {
+            throw Failure.notAPersonPage
+        }
+        return person
+    }
+
+    enum Failure: LocalizedError {
+        case notAPersonPage
+        var errorDescription: String? {
+            "That page has no performer on it — if the site wants a challenge solved, open Find Metadata once."
+        }
+    }
+}
+
 final class ScraperEngine {
     static let shared = ScraperEngine()
 
     private var cached: [ScraperDefinition]?
 
     /// Where definitions come from, in priority order: the user's own folder
-    /// first so a local edit beats the shipped copy.
+    /// first so a local edit beats anything else. The app bundle is
+    /// deliberately NOT on this list — the product ships empty and
+    /// definitions install from the plugins repo into App Support.
     static func searchPaths() -> [URL] {
         var paths: [URL] = []
         if let support = FileManager.default.urls(for: .applicationSupportDirectory,
                                                   in: .userDomainMask).first {
             paths.append(support.appendingPathComponent("DVDtoMP4/scrapers", isDirectory: true))
         }
-        if let resources = Bundle.main.resourceURL {
-            // Either layout: a real scrapers/ folder in the bundle, or the
-            // definitions copied flat alongside the other resources.
-            paths.append(resources.appendingPathComponent("scrapers", isDirectory: true))
-            paths.append(resources)
-        }
-        // Dev checkout: repo root next to the .app, then whatever the user set
-        // as their tools directory. No hardcoded clone path — see toolRoots.
+        // Dev checkout: whatever the user set as their tools directory. No
+        // hardcoded clone path — see toolRoots.
         paths.append(contentsOf: AppSettings.shared.toolRoots.map {
             $0.appendingPathComponent("scrapers", isDirectory: true)
         })
@@ -314,7 +337,10 @@ final class ScraperEngine {
                     unknownGender.insert(name)
                 }
                 let headshot = castSpec.headshot.flatMap { text($0, under: row) }
-                cast.append(Performer(name: name, female: !male, headshot: headshot))
+                let person = castSpec.person.flatMap { text($0, under: row) }
+                    .map { Self.absolute($0, base: url) }
+                cast.append(Performer(name: name, female: !male, headshot: headshot,
+                                      iafd: person))
             }
         }
         // Unknowns still count as female for the scene heuristic below (the
@@ -357,9 +383,15 @@ final class ScraperEngine {
             unknownGender.contains(performer.name)
                 ? Performer(name: performer.name,
                                 female: sceneLeads.contains(performer.name),
-                                headshot: performer.headshot)
+                                headshot: performer.headshot,
+                                iafd: performer.iafd)
                 : performer
         }
+        // Keep the person links library-wide, here rather than at each
+        // caller — this is the only code that ever sees them; metadata.md's
+        // hidden cast line carries names and gender, not URLs.
+        PerformerStore.shared.noteIAFDLinks(
+            settled.compactMap { p in p.iafd.map { (p.name, $0) } })
         return MovieMetadata(title: title, year: year ?? 0, studio: studio, scenes: scenes,
                             allPerformers: settled, sourceURL: url.absoluteString, fields: extras,
                             scraperName: definition.name)

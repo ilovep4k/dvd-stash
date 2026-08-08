@@ -166,7 +166,7 @@ final class ConversionViewModel {
     }
 
     /// The performer whose scraped page is on screen.
-    var activePerformerPage: IAFDPerson?
+    var activePerformerPage: ScrapedPerson?
 
     /// Read everything IAFD holds on one person.
     ///
@@ -177,7 +177,7 @@ final class ConversionViewModel {
     func scrapePerformer(_ name: String, from url: URL) {
         Task { [weak self] in
             do {
-                let person = try await IAFDPersonScraper.fetch(url)
+                let person = try await PersonScraper.fetch(url)
                 if let src = person.headshot,
                    PerformerStore.shared.headshotURL(for: name) == nil,
                    let picture = URL(string: src),
@@ -4649,126 +4649,60 @@ final class ConversionViewModel {
 
     // MARK: - Metadata browser import
 
-    /// Grab the browser's current page and run the vendored metadata-scraper.py
-    /// on it: writes metadata.md (never overwrites) and downloads front/back
-    /// cover art into the project folder, then refreshes the library entry.
+    /// Grab the browser's current page and import it natively: the engine
+    /// parses with the page's definition, MetadataImport writes metadata.md
+    /// (never overwrites) and downloads front/back cover art, then the
+    /// library entry refreshes.
     @MainActor
     func importMetadata(from controller: MetadataBrowserController, into project: DVDProject) async {
-        guard let site = controller.currentSite else {
-            log("Metadata import: \(MetadataBrowserError.unsupportedPage.localizedDescription)", level: .warning)
-            return
-        }
         do {
             let html = try await controller.pageHTML()
             let pageURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("metadata-page-\(UUID().uuidString).html")
             defer { try? FileManager.default.removeItem(at: pageURL) }
             try html.write(to: pageURL, atomically: true, encoding: .utf8)
-            await importMetadataFile(pageURL, site: site, project: project,
+            await importMetadataFile(pageURL, project: project,
                                      sourceURL: controller.currentURL?.absoluteString)
         } catch {
             log("Metadata import failed: \(error.localizedDescription)", level: .error)
         }
     }
 
-    /// Scraper leg, shared by the browser button and the automation endpoint:
-    /// hand a saved HTML page to metadata-scraper.py for one project.
+    /// Import leg, shared by the browser button and the automation endpoint:
+    /// one saved HTML page into one project. A saved file names no host, so
+    /// the definition is sniffed from the markup and the URL recovered from
+    /// the page's own canonical link.
     @MainActor
-    func importMetadataFile(_ htmlURL: URL, site: MetadataSite, project: DVDProject,
+    func importMetadataFile(_ htmlURL: URL, project: DVDProject,
                             sourceURL: String? = nil) async {
-        // Native import first: the engine parses with the page's definition
-        // and MetadataImport writes. A saved file names no host, so the
-        // definition is sniffed from the markup and the URL recovered from
-        // the page's own canonical link. The vendored python stays as the
-        // fallback until the strip removes it.
-        if let html = try? String(contentsOf: htmlURL, encoding: .utf8),
-           let (pageURL, definition) = MetadataImport.resolve(html: html, declaredURL: sourceURL) {
-            do {
-                var options = MetadataImport.Options()
-                options.replaceArtwork = metadataBrowserReplacesArtwork
-                options.stageArtwork = !metadataBrowserReplacesArtwork
-                options.sourceURL = sourceURL
-                let messages = try await MetadataImport.run(html: html, url: pageURL,
-                                                            projectFolder: project.folderURL,
-                                                            options: options)
-                let summary = messages.joined(separator: "; ")
-                log("Metadata import: \(summary)")
-                logProjectEvent(project.folderURL, "Metadata import (\(definition.name)): \(summary)")
-                // A facts site done → chase the credits site automatically,
-                // exactly as the python path did for the Marketplace.
-                await finishMetadataImport(project: project, sourceLabel: definition.name,
-                                           chaseCredits: definition.movie?.scenes == nil)
-                return
-            } catch {
-                log("Native metadata import failed (\(error.localizedDescription)) — falling back to the python writer",
-                    level: .warning)
-            }
-        }
-        guard let scraper = settings.vendoredScript("metadata-scraper.py") else {
-            log("Metadata import: \(MetadataBrowserError.scraperMissing.localizedDescription)", level: .error)
+        guard let html = try? String(contentsOf: htmlURL, encoding: .utf8) else {
+            log("Metadata import: could not read \(htmlURL.lastPathComponent)", level: .error)
             return
         }
-
-        // Mistake insurance: the previous metadata.md is snapshotted into
-        // local Application Support history before the scraper touches it.
-        ProjectMetadataService.snapshotHistory(projectFolder: project.folderURL)
-
+        guard let (pageURL, definition) = MetadataImport.resolve(html: html, declaredURL: sourceURL) else {
+            log("Metadata import: \(MetadataImportError.noDefinition(sourceURL ?? htmlURL.lastPathComponent).localizedDescription)",
+                level: .error)
+            return
+        }
         do {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-            // Point the writer at the same list this app maintains. Without it
-            // the script falls back to a copy in the checkout, so the two
-            // writers order cast lists differently the moment the list moves
-            // out of the repo — which is exactly what just happened.
-            var env = ProcessInfo.processInfo.environment
-            env["PREFERRED_PERFORMERS_FILE"] =
-                ProjectMetadataService.preferredPerformersFileURL.path
-            process.environment = env
-            // --replace-artwork: this ran because someone picked a page, so
-            // take THIS source's covers even if decent ones already exist.
-            // The zsh organize pass omits it and leaves good art alone.
-            process.arguments = [scraper.path, project.folderURL.path,
-                                 site.scraperFlag, htmlURL.path,
-                                 "--download-artwork", "--replace-artwork"]
-            // Don't overwrite a cover the user liked — the new one lands beside
-            // it and they say yes or no with both on screen. UNLESS this run is
-            // Update Artwork, where picking the page IS saying yes: staging
-            // there means the button does nothing visible and the covers you
-            // asked for sit in a file you have to go find.
-            if !metadataBrowserReplacesArtwork {
-                process.arguments? += ["--stage-artwork"]
-            }
-            // The page it came from, recorded in metadata.md so the DVD page
-            // can link straight back to it.
-            if let sourceURL, !sourceURL.isEmpty {
-                process.arguments? += ["--source-url", sourceURL]
-            }
-            // Finder-launched apps have no locale env; python3 fatally errors
-            // without one (nl_langinfo(CODESET) failed).
-            // MERGED into the env built above, not assigned over it — that
-            // second assignment threw away PREFERRED_PERFORMERS_FILE and left
-            // the writer falling back to its own copy of the list, which is
-            // precisely the drift the comment up there warns about.
-            process.environment = env
-                .merging(["LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8"]) { current, _ in current }
-            let pipe = Pipe()
-            process.standardOutput = pipe
-            process.standardError = pipe
-            try process.run()
-            let handle = pipe.fileHandleForReading
-            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                process.terminationHandler = { _ in cont.resume() }
-            }
-            let output = String(data: handle.readDataToEndOfFile(), encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if process.terminationStatus == 0 {
-                log("Metadata import: \(output.isEmpty ? "done" : output)")
-                logProjectEvent(project.folderURL, "Metadata import (\(site.label)): \(output.isEmpty ? "done" : output)")
-                await finishMetadataImport(project: project, sourceLabel: site.label,
-                                           chaseCredits: site == .marketplace)
-            } else {
-                log("Metadata import failed: \(output)", level: .error)
-            }
+            var options = MetadataImport.Options()
+            // This ran because someone picked a page, so take THIS source's
+            // covers — but stage them beside a cover the user already liked
+            // rather than overwriting, UNLESS this run is Update Artwork,
+            // where picking the page IS saying yes.
+            options.replaceArtwork = metadataBrowserReplacesArtwork
+            options.stageArtwork = !metadataBrowserReplacesArtwork
+            options.sourceURL = sourceURL
+            let messages = try await MetadataImport.run(html: html, url: pageURL,
+                                                        projectFolder: project.folderURL,
+                                                        options: options)
+            let summary = messages.joined(separator: "; ")
+            log("Metadata import: \(summary)")
+            logProjectEvent(project.folderURL, "Metadata import (\(definition.name)): \(summary)")
+            // A facts site done → chase the credits site automatically for
+            // the scene breakdown and performers.
+            await finishMetadataImport(project: project, sourceLabel: definition.name,
+                                       chaseCredits: definition.movie?.scenes == nil)
         } catch {
             log("Metadata import failed: \(error.localizedDescription)", level: .error)
         }

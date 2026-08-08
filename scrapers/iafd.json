@@ -50,6 +50,7 @@
       "rows": "//div[@class='castbox']",
       "name": ".//a",
       "headshot": ".//img[@class='headshot']/@src",
+      "person": ".//a[contains(@href,'person.rme')]/@href",
       "maleMarkers": ["gender=m", "_m_"],
       "femaleMarkers": ["gender=f", "_f_"]
     },

@@ -97,20 +97,10 @@ targets:
             chmod +x "${DEST}/${script}"
           done
         basedOnDependencyAnalysis: false
-      # Same reasoning again, and it bit: the scraper definitions were reachable
-      # ONLY through AppSettings.toolRoots, so an Xcode build running out of
-      # DerivedData loaded none of them. The Find Metadata menu is built from
-      # the registry, so it showed nothing but its hardcoded fallbacks — which
-      # looked like a stale build rather than a missing copy phase.
-      - name: "Copy Scraper Definitions"
-        script: |
-          DEST="${BUILT_PRODUCTS_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/scrapers"
-          mkdir -p "${DEST}"
-          for f in "${PROJECT_DIR}/../scrapers/"*.json "${PROJECT_DIR}/../scrapers/"*.yml; do
-            [ -e "$f" ] && cp "$f" "${DEST}/"
-          done
-          exit 0
-        basedOnDependencyAnalysis: false
+      # Scraper definitions are deliberately NOT bundled: the product ships
+      # empty and definitions install from the plugins repo into App Support
+      # (Settings › Metadata Plugins). A dev checkout still loads them via
+      # AppSettings.toolRoots.
       - name: "Sign Bundled FFmpeg Binaries"
         script: |
           FFMPEG_PATH="${BUILT_PRODUCTS_DIR}/${EXECUTABLE_FOLDER_PATH}/../Resources/ffmpeg"

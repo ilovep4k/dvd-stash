@@ -281,6 +281,8 @@ struct SettingsView: View {
     @ViewBuilder
     private var metadataPage: some View {
         Section("Metadata Plugins") {
+            PluginManagerView()
+            Divider()
             Toggle("Fetch metadata through a persistent browser session",
                    isOn: Bindable(settings).browserFetch)
                 .help("Keeps one hidden browser alive with stored cookies so lookups don't look like a bot — avoids Cloudflare 403s")

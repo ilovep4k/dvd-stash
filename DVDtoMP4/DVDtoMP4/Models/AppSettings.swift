@@ -246,12 +246,20 @@ final class AppSettings {
         set { UserDefaults.standard.set(newValue, forKey: "autoStartOnDrop") }
     }
 
-    /// Route IAFD page fetches through the persistent hidden browser session
-    /// (real fingerprint + stored Cloudflare cookies). Off = legacy direct
-    /// URLSession requests, which Cloudflare now tends to 403.
+    /// Route metadata page fetches through the persistent hidden browser
+    /// session (real fingerprint + stored challenge cookies). Off = legacy
+    /// direct URLSession requests, which challenge walls now tend to 403.
     var browserFetch: Bool {
         get { UserDefaults.standard.object(forKey: "browserFetch") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "browserFetch") }
+    }
+
+    /// The plugins repo — "owner/repo", a github.com URL, or a /tree/…
+    /// folder URL. Empty means not configured: the product ships with no
+    /// scrapers and no opinion about where they come from.
+    var pluginSource: String {
+        get { UserDefaults.standard.string(forKey: "pluginSource") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "pluginSource") }
     }
 
     var cleanupTempFiles: Bool {

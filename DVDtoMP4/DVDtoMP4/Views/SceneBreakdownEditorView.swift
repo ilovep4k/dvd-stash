@@ -58,7 +58,7 @@ struct SceneBreakdownEditorView: View {
     }
 
     /// What a row shows. `detail` is the line as the source wrote it ("Scene
-    /// 3: Marlee Danes, Mark Hollis"); the number is stripped because the row's
+    /// 3: Jane Doe, Mark Hollis"); the number is stripped because the row's
     /// POSITION is the number now, and leaving it in would let the text and
     /// the position disagree.
     static func credit(of scene: SceneCredit) -> String {

@@ -66,8 +66,8 @@ actor MetadataFetcher {
         // the Scene Ripper can offer any credited name. Modern pages link
         // person.rme/id=UUID with NO gender in the URL, so the only marker
         // left is the headshot filename: gender=f/_f_ female, gender=m/_m_
-        // male — and plenty of headshots carry NEITHER ("JohnEDepth101.jpg",
-        // "MrMarcus.jpg", "audreyjames.jpg"). Those are unknown, not female:
+        // male — and plenty of headshots carry NEITHER ("JohnSmith101.jpg",
+        // "MrDoe.jpg", "janedoe.jpg"). Those are unknown, not female:
         // reading them as female is what put two men in the cast list.
         // Unknowns get settled by the scene breakdown below.
         let performersArea = firstMatch(#"<h3>Performers</h3>(.*?)(?:id="sceneinfo"|<div class="panel panel-default")"#, in: html)?.0 ?? html
@@ -99,14 +99,14 @@ actor MetadataFetcher {
         }
 
         // Scene breakdowns. Modern pages use a #sceneinfo TABLE:
-        //   <tr><td>Scene 1</td><td colspan="3">Jaimie Ivanov, Nando Vidal…</td></tr>
+        //   <tr><td>Scene 1</td><td colspan="3">Jane Smith, John Doe…</td></tr>
         //
         // A scene can have SEVERAL women in it, and this used to keep exactly
         // one — "the page gives no reliable way to tell multiples apart", which
         // was never true: the cast list says who is female, so every name it
         // confirms is a woman in that scene. Keeping the first one threw away
-        // the rest, so "Claudia, Karli Sweeney, Vince Vaughan-Lee" became a scene
-        // belonging to Claudia and Karli Sweeney appeared in no scene at all.
+        // the rest, so "Jane, Mary Smith, John Doe-Lee" became a scene
+        // belonging to Jane and Mary Smith appeared in no scene at all.
         //
         // `femalePerformer` stays the LEAD, because a great deal already reads
         // it as "the one name" — it is just no longer the only one recorded.
@@ -136,7 +136,7 @@ actor MetadataFetcher {
                 .compactMap { sceneFrom(number: $0.0, names: $0.1) }
         }
         if scenes.isEmpty {
-            // Older pages: <li>Scene 1. Abella Danger, Xander Corvus</li>
+            // Older pages: <li>Scene 1. Jane Doe, John Smith</li>
             scenes = allMatches(#"<li[^>]*>\s*Scene\s*(\d+)[.:]?\s*([^<]*)</li>"#, in: html)
                 .compactMap { sceneFrom(number: $0.0, names: $0.1) }
         }
@@ -186,12 +186,12 @@ actor MetadataFetcher {
     /// which is exactly what a correct URL builder does — preserves the zero
     /// results. Every rule here was measured against the live site:
     ///
-    ///   "Fables, Whistles, and Flows"  0 hits · without commas   11
+    ///   "Games, Gags, and Giggles"  0 hits · without commas   11
     ///   "Atlas Rising!"                0 hits · "Atlas Rising"    1
     ///   "Bramble & Vine 5"            0 hits · "Bramble and Vine 5"  1
     ///
-    /// The ampersand is SPELLED OUT, not dropped: "Black Nasty 5" also returns
-    /// nothing, because IAFD's own title for it is "Black and Nasty 5".
+    /// The ampersand is SPELLED OUT, not dropped: "Salt Pepper 5" also returns
+    /// nothing, because IAFD's own title for it is "Salt and Pepper 5".
     ///
     /// Apostrophes and hyphens are left alone. They sit inside words rather
     /// than between them, and nothing measured says removing them helps.
@@ -227,7 +227,7 @@ actor MetadataFetcher {
     /// as `<td class="sorting_1">`. The old pattern required a bare `<td>`, so
     /// it matched the raw HTML a URLSession fetch returned and matched NOTHING
     /// once the transport became a real browser handing back the live DOM.
-    /// Every search then reported zero results — including Pandoras 9, which
+    /// Every search then reported zero results — including Sample Movie 9, which
     /// has exactly one and matches perfectly by hand.
     ///
     /// So it parses row by row and asks only for what is actually stable: a
@@ -385,20 +385,20 @@ extension MetadataFetcher {
     /// transport reported zero results.
     static let selfTest: Void = {
         let serverRow = """
-        <table id="titleresult"><tbody><tr><td><a href="https://www.iafd.com/title.rme/id=d7cdee1d">Pandoras 9</a></td>\
-        <td>2001</td><td>Diabolic Video</td><td></td></tr></tbody></table>
+        <table id="titleresult"><tbody><tr><td><a href="https://www.iafd.com/title.rme/id=0c3d4e5f">Sample Movie 9</a></td>\
+        <td>2001</td><td>Example Video</td><td></td></tr></tbody></table>
         """
         // Exactly what the live DOM returned for the same search.
         let browserRow = """
         <table id="titleresult" class="table display dataTable no-footer"><tbody><!-- RESULT ITEM END --> \
-        <tr class="odd"><td class="sorting_1"><a href="https://www.iafd.com/title.rme/id=d7cdee1d">Pandoras 9</a></td>\
-        <td>2001</td><td>Diabolic Video</td><td></td>\
-        <td class="text-center"><a href="buymovie.rme/movieid=39805">X</a></td></tr></tbody></table>
+        <tr class="odd"><td class="sorting_1"><a href="https://www.iafd.com/title.rme/id=0c3d4e5f">Sample Movie 9</a></td>\
+        <td>2001</td><td>Example Video</td><td></td>\
+        <td class="text-center"><a href="buymovie.rme/movieid=12345">X</a></td></tr></tbody></table>
         """
         for (label, html) in [("server", serverRow), ("browser", browserRow)] {
             let hits = parseSearchResults(html)
             assert(hits.count == 1, "\(label): expected one hit, got \(hits.count)")
-            assert(hits[0].title == "Pandoras 9", "\(label): \(hits[0].title)")
+            assert(hits[0].title == "Sample Movie 9", "\(label): \(hits[0].title)")
             assert(hits[0].year == 2001, "\(label): year")
             assert(hits[0].url.contains("title.rme"), "\(label): url")
         }
@@ -414,14 +414,14 @@ extension MetadataFetcher {
         // Every one of these is a measured live result, not a guess about how
         // a search ought to behave. Punctuation IAFD sees is punctuation that
         // returns nothing.
-        //   "Fables, Whistles, and Flows"  0 hits · without commas   11
+        //   "Games, Gags, and Giggles"  0 hits · without commas   11
         //   "Atlas Rising!"                0 hits · "Atlas Rising"    1
         //   "Bramble & Vine 5"            0 hits · "Bramble and Vine 5"  1
-        assert(searchQuery(for: "Fables, Whistles, and Flows 2") == "Fables%20Whistles%20and%20Flows%202")
+        assert(searchQuery(for: "Games, Gags, and Giggles 2") == "Games%20Gags%20and%20Giggles%202")
         assert(!searchQuery(for: "A, B").contains("%2C"))
         assert(searchQuery(for: "Atlas Rising!") == "Atlas%20Rising",
                "a trailing ! is why that search returned nothing")
-        // Spelled out, not dropped: "Black Nasty 5" also returns nothing.
+        // Spelled out, not dropped: "Salt Pepper 5" also returns nothing.
         assert(searchQuery(for: "Bramble & Vine 5") == "Bramble%20and%20Vine%205")
         // Escaped punctuation is the failure mode, so none may survive. %20
         // is not punctuation: a space between words is the one thing IAFD

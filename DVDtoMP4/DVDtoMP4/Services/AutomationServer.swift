@@ -8,10 +8,10 @@ import Network
 //
 //   DVDTOMP4_AUTOMATION_PORT=8973 .../DVDtoMP4.app/Contents/MacOS/DVDtoMP4 &
 //   curl localhost:8973/state
-//   curl -X POST localhost:8973/scan -d '{"project":"Pandoras 9"}'
-//   curl -X POST localhost:8973/chapters -d '{"project":"Pandoras 9"}'
+//   curl -X POST localhost:8973/scan -d '{"project":"Sample Movie 9"}'
+//   curl -X POST localhost:8973/chapters -d '{"project":"Sample Movie 9"}'
 //   curl -X POST localhost:8973/chapter-rip \
-//        -d '{"project":"Pandoras 9","title":2,"boundaries":[5],"performer":"Jane"}'
+//        -d '{"project":"Sample Movie 9","title":2,"boundaries":[5],"performer":"Jane"}'
 //   curl -X POST localhost:8973/full-rip -d '{"project":"…","title":2}'
 //   curl -X POST localhost:8973/organize -d '{"path":"/path/to/library/Project"}'
 //   curl -X POST localhost:8973/import-metadata \

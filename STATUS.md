@@ -14,7 +14,7 @@ what was written.
 
 ## Verified (with evidence)
 
-- **Docker, real encrypted DVD** — *Blue Ridge Talent Search 9* (3.72 GB CSS
+- **Docker, real encrypted DVD** — *Hometown Talent Search 9* (3.72 GB CSS
   ISO): libdvdcss key negotiation → 2 titles ripped (117 min → 3.1 GB h264
   710×476 60fps CFR, 5 chapters embedded) → 4 chapter-fade scene splits →
   contact sheets → menu still + clip. ~35 min on a 4-core ARM VM (~3.5×
@@ -33,7 +33,7 @@ what was written.
   that already has an IAFD section → append-only otherwise.
 - **`--chapters X-Y` contract** — CLI encode of a chaptered test file produced
   exactly the requested range with markers intact.
-- **MakeMKV chapter-rip pipeline (CLI contract)** — *Pandoras 9* (3.8 GB CSS
+- **MakeMKV chapter-rip pipeline (CLI contract)** — *Sample Movie 9* (3.8 GB CSS
   ISO): `makemkvcon -r mkv iso:… 2 <dir>` ripped the 2:19:10 main title
   losslessly in ~1 min (3.7 GB MKV, 8 chapters with names). Title matching
   confirmed on real data: HandBrake title 2 (8352 s / 8 ch) ↔ makemkv id 2
@@ -56,7 +56,7 @@ what was written.
   Fixture test (saved ADM + IAFD pages): metadata.md with Release fields,
   cast, IAFD scene list, and cover-front.jpg — exit 0.
 - **Chapter-group rip END-TO-END through the app** (2026-07-31 PM, via the
-  automation endpoint): *Pandoras 9* scan → 2-group rip → 2m02s lossless
+  automation endpoint): *Sample Movie 9* scan → 2-group rip → 2m02s lossless
   MakeMKV pass → both scene MKVs in `Scenes/` with correctly rebased chapter
   tracks (the run caught and fixed an output-side `-ss` bug that dropped
   chapters from deep cuts, and FFmpegService's missing PATH fallback).
@@ -64,7 +64,7 @@ what was written.
   title folder into Source/Scenes/Screens with a clean report; Marketplace
   fixture import created metadata.md + cover in a real project; IAFD fixture
   import appended the IAFD section (never-overwrite held on the repeat run).
-- **Preferred-performer ordering** — fixture cast leads with Marlee Danes
+- **Preferred-performer ordering** — fixture cast leads with Jane Doe
   (in preferred-performers.txt), marked-male castboxes dropped.
 - **Library scan cache** (measured 2026-08-01, 301 projects at the time) — cold launch scanned 301 projects (176 standalone
   + 125 in 5 "!"-collections, 42 organized) in ~57 s and wrote the cache;

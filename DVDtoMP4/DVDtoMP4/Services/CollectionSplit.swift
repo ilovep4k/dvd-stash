@@ -85,7 +85,7 @@ enum CollectionSplit {
     }
 
     /// Compare series names across the punctuation the library actually uses:
-    /// "RIVER_ROAD", "River Road" and "what-an-ass" are one series.
+    /// "RIVER_ROAD", "River Road" and "what-a-day" are one series.
     static func normalize(_ name: String) -> String {
         name.uppercased().filter { $0.isLetter || $0.isNumber }
     }
@@ -382,7 +382,7 @@ extension CollectionSplit {
                                 ("Amber Vale Gathering {Disc 1}", "Amber Vale Gathering {Disc 2}"),
                                 ("Teenage Stargazers 5 (disc 1)", "Teenage Stargazers 5 (disc 2)"),
                                 ("S&S2_D1", "S&S2_D2"),
-                                ("BOOBAHOLICS_ANONYMOUS_6_DISC_1", "BOOBAHOLICS_ANONYMOUS_6_DISC_2")] {
+                                ("CHOCOHOLICS_ANONYMOUS_6_DISC_1", "CHOCOHOLICS_ANONYMOUS_6_DISC_2")] {
             let a = parse(first), b = parse(second)
             assert(a.volume == b.volume && normalize(a.base) == normalize(b.base),
                    "\(first) and \(second) are one film")

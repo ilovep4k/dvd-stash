@@ -4,7 +4,7 @@ import Foundation
 // the scene number in their filename to the IAFD scene breakdown.
 //
 // The library is full of hand-made exports — "Rolling Thunder 5 - Scene 3
-// Marlee.mp4" in an "Exported Scenes" folder — that predate the naming
+// Jane.mp4" in an "Exported Scenes" folder — that predate the naming
 // convention. The scene NUMBER is the join key: whatever else the filename
 // says, "Scene 3" means IAFD scene 3, which names the performer.
 
@@ -57,13 +57,13 @@ enum SceneRename {
     static let selfTest: Void = {
         // The real library case: the title's own "5" must not win.
         assert(sceneNumber(from: "Rolling Thunder 5 - Scene 1.mp4") == 1)
-        assert(sceneNumber(from: "Rolling Thunder 5 - Scene 3 Marlee.mp4") == 3)
+        assert(sceneNumber(from: "Rolling Thunder 5 - Scene 3 Jane.mp4") == 3)
         assert(sceneNumber(from: "Title - Sc_04, 29.97fps, 480p.mkv") == 4)
-        assert(sceneNumber(from: "Rolling Thunder 5 - Marlee Danes - BTS.mp4") == nil)
-        assert(sceneNumber(from: "Banging Marlee QTGMC.mp4") == nil)
-        assert(newName(title: "Rolling Thunder 5", year: 2007, performer: "Marlee Danes",
+        assert(sceneNumber(from: "Rolling Thunder 5 - Jane Doe - BTS.mp4") == nil)
+        assert(sceneNumber(from: "Meeting Jane QTGMC.mp4") == nil)
+        assert(newName(title: "Rolling Thunder 5", year: 2007, performer: "Jane Doe",
                        scene: 3, suffix: ", 29.97fps, 480p", ext: "mp4")
-               == "Rolling Thunder 5 (2007) - Marlee Danes - Scene 3, 29.97fps, 480p.mp4")
+               == "Rolling Thunder 5 (2007) - Jane Doe - Scene 3, 29.97fps, 480p.mp4")
         // No year / no performer still produces a legal name.
         assert(newName(title: "X", year: nil, performer: "", scene: 1, suffix: "", ext: "mkv")
                == "X - Scene 1.mkv")

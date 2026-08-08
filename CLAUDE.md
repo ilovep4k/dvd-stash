@@ -393,7 +393,7 @@ The app fetches movie metadata by scraping IAFD (Internet Adult Film Database) d
 Two things about IAFD's search that each cost a failed lookup to learn, and
 which look like app bugs until you know them (both are written into Settings ›
 Metadata Plugins so they aren't only in code):
-- **Commas are REMOVED, not escaped.** "Fables, Whistles, and Flows" returns
+- **Commas are REMOVED, not escaped.** "Games, Gags, and Giggles" returns
   nothing; without the commas it returns 11 hits. Percent-encoding the comma —
   what a correct URL builder does — preserves the zero results.
 - **Results are drawn by DataTables after load.** The server sends rows as

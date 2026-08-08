@@ -291,7 +291,7 @@ struct SettingsView: View {
                 Text("What the app knows about IAFD's search")
                     .font(.caption.weight(.medium))
                 Text("• Commas are removed from the search, not escaped — "
-                     + "\"Fables, Whistles, and Flows\" returns nothing; without them it finds the film.")
+                     + "\"Games, Gags, and Giggles\" returns nothing; without them it finds the film.")
                 Text("• Results are drawn by DataTables after the page loads, so a lookup "
                      + "waits for the table rather than reading the empty shell.")
                 Text("• No results table at all means the title genuinely isn't listed; "
@@ -330,8 +330,8 @@ struct SettingsView: View {
                 .textFieldStyle(.roundedBorder)
             StashTestAndSyncRow()
             Text("Read-only: fetches performer names, aliases, and headshots to resolve cast "
-                 + "against your library. Uses aliases to match names like 'Marlee Danes' to "
-                 + "Stash's 'Marley Danes'. Gender and headshots are only added when missing. "
+                 + "against your library. Uses aliases to match names like 'Jane Doe' to "
+                 + "Stash's 'Jayne Doe'. Gender and headshots are only added when missing. "
                  + "The key is stored in the vault, never in preferences.")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)

@@ -675,8 +675,8 @@ struct ChapterGroup: Identifiable {
     /// The naming self-test asserts exact filenames, and it runs in a DEBUG
     /// build where a failing assert is not a red test but a SIGTRAP. Reading
     /// the live store here would make those asserts depend on the user's own
-    /// preferred list: today "Kitty" and "Melody Max" are not in it and the
-    /// test passes, and the day somebody adds "Kitty" the app dies on every
+    /// preferred list: today "Sally" and "Molly Smith" are not in it and the
+    /// test passes, and the day somebody adds "Sally" the app dies on every
     /// chapter rip. That is the same shape as the three crashes this file
     /// already carries warnings about, so the test supplies its own set.
     static var preferredNames: () -> Set<String> = { PerformerStore.shared.preferredLowercased }
@@ -750,9 +750,9 @@ extension ChapterGroup {
         assert(group(nil, ["Selena Vane"], scene: 2)
             .outputBaseName(title: "Night Shift 34", year: nil)
                == "Selena Vane - Night Shift 34 - Scene 2")
-        assert(group(nil, ["Kitty", "Melody Max"])
+        assert(group(nil, ["Sally", "Molly Smith"])
             .outputBaseName(title: "Night Shift 34", year: 2005)
-               == "Kitty & Melody Max - Night Shift 34 (2005) - Scene 1")
+               == "Sally & Molly Smith - Night Shift 34 (2005) - Scene 1")
         // A named extra is not — and the stale performer must NOT survive.
         //
         // Written against `.label` rather than the word it currently holds.
@@ -767,7 +767,7 @@ extension ChapterGroup {
                == "\(ChapterCategory.intro.label) - Night Shift 34")
         assert(group(.credits, []).outputBaseName(title: "Night Shift 34", year: 2005)
                == "\(ChapterCategory.credits.label) - Night Shift 34 (2005)")
-        assert(group(.bts, ["Kitty"]).outputBaseName(title: "X", year: nil)
+        assert(group(.bts, ["Sally"]).outputBaseName(title: "X", year: nil)
                == "\(ChapterCategory.bts.label) - X")
         // Two runs of one category can't share a filename.
         assert(group(.bts, []).outputBaseName(title: "X", year: nil, nth: 2)

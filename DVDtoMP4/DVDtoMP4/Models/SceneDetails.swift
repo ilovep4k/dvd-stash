@@ -201,10 +201,10 @@ extension SceneKind {
         // The library's own naming, not invented examples.
         assert(propose(filename: "Rolling Thunder 5 - Scene 1.mp4") == .scene)
         assert(propose(filename: "Title - Sc_04, 29.97fps, 480p.mkv") == .scene)
-        assert(propose(filename: "Rolling Thunder 5 - Marlee Danes - BTS.mp4") == .featurette)
+        assert(propose(filename: "Rolling Thunder 5 - Jane Doe - BTS.mp4") == .featurette)
         assert(propose(filename: "All About Eva - Trailer.mp4") == .featurette)
         assert(propose(filename: "Photo Slideshow.mkv") == .featurette)
-        assert(propose(filename: "ALL_ABOUT_EVA_ANGELINA-C1_t01.mkv") == .other,
+        assert(propose(filename: "ALL_ABOUT_EVA-C1_t01.mkv") == .other,
                "a raw rip name claims nothing")
         // A featurette that happens to carry a number is still a featurette:
         // the marker wins, because "Scene 2" in a BTS filename means the scene

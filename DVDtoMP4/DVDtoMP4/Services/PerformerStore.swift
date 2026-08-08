@@ -21,7 +21,7 @@ struct PerformerRecord: Codable {
     /// Without this the store cannot tell the two apart, and the scraped
     /// answer wins by simply being written last — which is what happened:
     /// setting a gender by hand invalidated the metadata cache, the re-parse
-    /// read `Aaron Hollis|f` out of the file, and `noteGenders` wrote it
+    /// read `John Smith|f` out of the file, and `noteGenders` wrote it
     /// straight back over the correction. The setting was destroyed by the
     /// re-read it had just triggered, so the name never moved and trying
     /// again did the same thing.
@@ -631,13 +631,13 @@ final class PerformerStore: @unchecked Sendable {
 
     #if DEBUG
     static func selfTest() {
-        // Test alias index: Marlee→Audrey case (the real case from the user's
-        // library). Performer exists with canonical name "Marley Danes" and
-        // aliases including "Marlee Danes". Library name is "Marlee Danes".
-        let audrey = StashRecord(
+        // Test alias index: Jane→Jayne case (the real case from the user's
+        // library). Performer exists with canonical name "Jayne Doe" and
+        // aliases including "Jane Doe". Library name is "Jane Doe".
+        let jayne = StashRecord(
             id: "1",
-            name: "Marley Danes",
-            aliases: ["Marlee Danes", "Marly Dane", "Marla Dane"],
+            name: "Jayne Doe",
+            aliases: ["Jane Doe", "Jane Do", "Jana Doe"],
             gender: "f",
             birthdate: nil,
             country: nil,
@@ -649,45 +649,45 @@ final class PerformerStore: @unchecked Sendable {
         let store = PerformerStore()
         store.queue.sync {
             store.records = [
-                PerformerRecord(name: "Marlee Danes", preferred: false, headshot: nil, female: nil, stash: audrey),
-                PerformerRecord(name: "Jenna Jameson", preferred: true, headshot: nil, female: true, stash: nil),
+                PerformerRecord(name: "Jane Doe", preferred: false, headshot: nil, female: nil, stash: jayne),
+                PerformerRecord(name: "Janet Smith", preferred: true, headshot: nil, female: true, stash: nil),
             ]
         }
 
         // Test alias lookup — exact name
-        assert(store.lookupStash(name: "Marley Danes")?.id == "1", "Exact name lookup failed")
+        assert(store.lookupStash(name: "Jayne Doe")?.id == "1", "Exact name lookup failed")
 
         // Test alias lookup — library alias
-        assert(store.lookupStash(name: "Marlee Danes")?.id == "1", "Alias lookup (library name) failed")
+        assert(store.lookupStash(name: "Jane Doe")?.id == "1", "Alias lookup (library name) failed")
 
         // Test alias lookup — alternate alias
-        assert(store.lookupStash(name: "Marly Dane")?.id == "1", "Alias lookup (alternate) failed")
+        assert(store.lookupStash(name: "Jane Do")?.id == "1", "Alias lookup (alternate) failed")
 
         // Test case insensitivity
-        assert(store.lookupStash(name: "MARLEE DANES")?.id == "1", "Case insensitivity failed")
+        assert(store.lookupStash(name: "JANE DOE")?.id == "1", "Case insensitivity failed")
 
         // Test whitespace trimming
-        assert(store.lookupStash(name: "  Marlee Danes  ")?.id == "1", "Whitespace trimming failed")
+        assert(store.lookupStash(name: "  Jane Doe  ")?.id == "1", "Whitespace trimming failed")
 
         // Test no match
         assert(store.lookupStash(name: "Nonexistent Performer") == nil, "Nonexistent lookup should return nil")
 
         // Test performer with no Stash
-        assert(store.lookupStash(name: "Jenna Jameson") == nil, "Non-Stash performer should not resolve")
+        assert(store.lookupStash(name: "Janet Smith") == nil, "Non-Stash performer should not resolve")
 
-        // Gender precedence. Aaron Hollis is credited `|f` in Teenage
-        // Spermaholics 5's hidden all-performers line; marking him male was
+        // Gender precedence. John Smith is credited `|f` in Sample
+        // Party 5's hidden all-performers line; marking him male was
         // undone by the very re-parse that marking him triggered, so he never
         // moved to Also Starring and the stored record flipped back to female.
         // The relationship, not the wording: a hand-set gender survives a file
         // that disagrees, and ONLY for the name somebody actually set.
         var genders = [
-            PerformerRecord(name: "Aaron Hollis", preferred: false, headshot: nil,
+            PerformerRecord(name: "John Smith", preferred: false, headshot: nil,
                             female: false, genderManual: true),
             PerformerRecord(name: "Lena Vale", preferred: false, headshot: nil,
                             female: true, genderManual: nil),
         ]
-        let changed = mergeGenders(&genders, pairs: [("Aaron Hollis", true), ("Lena Vale", false)])
+        let changed = mergeGenders(&genders, pairs: [("John Smith", true), ("Lena Vale", false)])
         assert(genders[0].female == false,
                "a hand-set gender must survive a file that says otherwise")
         assert(genders[1].female == false,
@@ -704,7 +704,7 @@ final class PerformerStore: @unchecked Sendable {
         let genderStore = PerformerStore()
         genderStore.queue.sync { genderStore.records = genders }
         let manual = genderStore.manualGenders
-        assert(manual["aaron hollis"] == false, "the snapshot carries hand-set genders, lowercased")
+        assert(manual["john smith"] == false, "the snapshot carries hand-set genders, lowercased")
         assert(manual["lena vale"] == nil, "and carries ONLY those, or it would pin every scraped name")
     }
     #endif

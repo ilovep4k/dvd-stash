@@ -6,7 +6,7 @@ import Foundation
 /// what filenames come from. This reads the UNMERGED record — kept because
 /// sources disagree in ways worth seeing, and because two of those
 /// disagreements turn out to be useful rather than annoying: one performer
-/// appearing as Kitty / Kitty Jung / Lil Miss Kitty is how you learn they are
+/// appearing as Sally / Sally Smith / Lil Miss Sally is how you learn they are
 /// aliases, and AdultEmpire's scene start times are a measurement nothing else
 /// on the page provides.
 struct SourceRecord {
@@ -76,7 +76,7 @@ enum SourceSections {
         return records
     }
 
-    /// "Scene 1: Fashion with Passion — Leah, Tristan Seagal (17 min) [starts<=180s]"
+    /// "Scene 1: Fashion with Passion — Anna, John Smith (17 min) [starts<=180s]"
     static func parseScene(_ line: String) -> SourceRecord.Scene? {
         guard let numberMatch = line.range(of: #"^Scene\s+(\d+)"#, options: .regularExpression),
               let number = Int(line[numberMatch].dropFirst(5).trimmingCharacters(in: .whitespaces))
@@ -122,16 +122,16 @@ extension SourceSections {
         ### Adult DVD Marketplace
         - Released: 04/2003
         - SKU: 49316
-        - Cast: Marlee Danes; Kitty; Pat Myne
+        - Cast: Jane Doe; Sally; Pat Jones
         ### AdultEmpire
         - Released: Apr 08 2003
         - Production Year: 2002
         - Runtime: 1 hrs. 26 mins.
         - Features: Interactive Menus; Slide Show; Behind the Scenes
-        - Cast: Marlee Danes; Lil Miss Kitty; Pat Myne
+        - Cast: Jane Doe; Lil Miss Sally; Pat Jones
         - Scenes:
-          - Scene 1: Fashion with Passion — Leah, Tristan Seagal (17 min) [starts<=180s]
-          - Scene 5: Dr. Strangelust — Lil Miss Kitty, Pat Myne (17 min) [starts<=4130s]
+          - Scene 1: Fashion with Passion — Anna, John Smith (17 min) [starts<=180s]
+          - Scene 5: Dr. Strangelust — Lil Miss Sally, Pat Jones (17 min) [starts<=4130s]
 
         ## Credits
         - Source Site: IAFD
@@ -142,17 +142,17 @@ extension SourceSections {
         let adm = record(named: "Marketplace", in: records)
         assert(adm?.fields["Released"] == "04/2003")
         assert(adm?.fields["SKU"] == "49316")
-        assert(adm?.cast == ["Marlee Danes", "Kitty", "Pat Myne"])
+        assert(adm?.cast == ["Jane Doe", "Sally", "Pat Jones"])
         assert(adm?.scenes.isEmpty == true)
 
         let empire = record(named: "AdultEmpire", in: records)
         // The disagreement is the whole point — both dates survive.
         assert(empire?.fields["Released"] == "Apr 08 2003")
         assert(empire?.fields["Production Year"] == "2002")
-        assert(empire?.cast.contains("Lil Miss Kitty") == true)
+        assert(empire?.cast.contains("Lil Miss Sally") == true)
         assert(empire?.scenes.count == 2)
         assert(empire?.scenes.first?.title == "Fashion with Passion")
-        assert(empire?.scenes.first?.performers == "Leah, Tristan Seagal")
+        assert(empire?.scenes.first?.performers == "Anna, John Smith")
         assert(empire?.scenes.first?.minutes == 17)
         assert(empire?.scenes.first?.startsBefore == 180)
         assert(empire?.scenes.last?.number == 5, "numbers come from the line, not the order")

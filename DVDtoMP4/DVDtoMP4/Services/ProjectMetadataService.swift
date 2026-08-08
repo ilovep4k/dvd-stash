@@ -258,8 +258,8 @@ final class ProjectMetadataService {
                         performers = entry
                     }
                     // ALL the names on the row, in credited order. Keeping only
-                    // the first is why "Claudia, Karli Sweeney, Vince Vaughan-Lee"
-                    // read as a scene belonging to Claudia and left Karli Sweeney
+                    // the first is why "Jane, Mary Smith, John Doe-Lee"
+                    // read as a scene belonging to Jane and left Mary Smith
                     // credited to no scene at all. The men are dropped further
                     // down, once the gendered all-performers line has been read
                     // — it lives at the END of the file, so it isn't known yet.
@@ -451,7 +451,7 @@ final class ProjectMetadataService {
         // enough that correcting it by hand is the repair mechanism. This
         // parse used to push the file's answer straight into the store, so
         // "Set as Male" invalidated the cache, this re-parse read
-        // `Aaron Hollis|f`, and noteGenders overwrote the correction — the
+        // `John Smith|f`, and noteGenders overwrote the correction — the
         // name stayed under Starring and the stored record flipped back to
         // female. The file is not re-written; the override rides on top of it.
         let manual = PerformerStore.shared.manualGenders

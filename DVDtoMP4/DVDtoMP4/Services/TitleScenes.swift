@@ -223,13 +223,13 @@ enum TitleScenes {
 extension TitleScenes {
     static func selfTest() {
         let files = [
-            URL(fileURLWithPath: "/p/Source/MKV/Kitty - Night Shift 34 - Scene 2 - 480p.mkv"),
-            URL(fileURLWithPath: "/p/Scenes/Kitty - Night Shift 34 - Scene 2 - 480p.mp4"),
+            URL(fileURLWithPath: "/p/Source/MKV/Sally - Night Shift 34 - Scene 2 - 480p.mkv"),
+            URL(fileURLWithPath: "/p/Scenes/Sally - Night Shift 34 - Scene 2 - 480p.mp4"),
             URL(fileURLWithPath: "/p/Source/MKV/Selena Vane - Night Shift 34 - Scene 1 - 480p.mkv"),
             URL(fileURLWithPath: "/p/Source/MKV/BTS - Night Shift 34 - 480p.mkv"),
         ]
         // The deliverable wins over the intermediate.
-        assert(bestFile(for: "Kitty - Night Shift 34 - Scene 2", unit: "Scene",
+        assert(bestFile(for: "Sally - Night Shift 34 - Scene 2", unit: "Scene",
                         number: 2, among: files)?.pathExtension == "mp4")
         // Exact base name, when nothing has been renamed.
         assert(bestFile(for: "Selena Vane - Night Shift 34 - Scene 1", unit: "Scene",

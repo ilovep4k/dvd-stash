@@ -61,7 +61,7 @@ struct ScraperDefinition: Codable {
         var maleMarkers: [String]?
         /// Substrings that mark a row female. A row matching NEITHER list is
         /// unknown, not female — IAFD headshots often carry no marker at all
-        /// ("MrMarcus.jpg"), and reading those as female put men in the cast.
+        /// ("MrDoe.jpg"), and reading those as female put men in the cast.
         /// Unknowns are settled by who leads a scene breakdown.
         var femaleMarkers: [String]?
     }

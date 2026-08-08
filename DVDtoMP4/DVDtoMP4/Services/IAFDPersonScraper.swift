@@ -26,7 +26,7 @@ struct IAFDPerson: Equatable, Identifiable {
         var title: String
         var year: Int?
         var distributor: String?
-        /// The `<i>` notes column — "Anal Facial AnalToy" and friends.
+        /// The `<i>` notes column — "TagOne TagTwo" and friends.
         var notes: String?
         var url: String?
     }
@@ -74,7 +74,7 @@ enum IAFDPersonScraper {
                           credits: credits(in: html))
     }
 
-    /// `<img title="Photo of Tai" … src="…/headshots/tai_f_0896.jpg">`
+    /// `<img title="Photo of Jane" … src="…/headshots/jane_f_0001.jpg">`
     ///
     /// Matched on the SRC path rather than on a class or an id, because the tag
     /// carries neither — only `title`, `alt` and `src`.
@@ -195,8 +195,8 @@ extension IAFDPersonScraper {
     /// asserted below was found by reading the real thing.
     static func selfTest() {
         let html = """
-        <html><body><h1>Tai</h1>
-        <img title="Photo of Tai" alt="Photo of Tai" src="https://www.iafd.com/graphics/headshots/tai_f_0896.jpg">
+        <html><body><h1>Jane</h1>
+        <img title="Photo of Jane" alt="Photo of Jane" src="https://www.iafd.com/graphics/headshots/jane_f_0001.jpg">
         <p class="bioheading">
                             Performer
                             AKA</p><div class="biodata">
@@ -207,14 +207,14 @@ extension IAFDPersonScraper {
         <p class="bioheading">Gender</p><p class="biodata">Woman</p>
         <p class="bioheading">Height</p><p class="biodata">No data</p>
         <table id="personal"><tbody>
-        <tr class="odd"><td class="sorting_1"><a href="https://www.iafd.com/title.rme/id=7f420387">24-7 35: Layin Pipe</a></td><td>2000</td><td><a href="/distrib.rme/distrib=1041/fat%2ddog.htm">Fat Dog</a></td><td><i>Facial</i></td><td class="text-center">&nbsp;</td><td class="text-center">&nbsp;</td></tr>
-        <tr class="even"><td class="sorting_1"><a href="https://www.iafd.com/title.rme/id=a6190896">Adventures of Tittyman 4</a></td><td>2006</td><td><a href="/distrib.rme/distrib=220/avalon.htm">Avalon Enterprises</a></td><td></td><td class="text-center">&nbsp;</td><td class="text-center">&nbsp;</td></tr>
+        <tr class="odd"><td class="sorting_1"><a href="https://www.iafd.com/title.rme/id=0a1b2c3d">Sample Series 35: Opening Night</a></td><td>2000</td><td><a href="/distrib.rme/distrib=101/acme%2dvideo.htm">Acme Video</a></td><td><i>Sample</i></td><td class="text-center">&nbsp;</td><td class="text-center">&nbsp;</td></tr>
+        <tr class="even"><td class="sorting_1"><a href="https://www.iafd.com/title.rme/id=0b2c3d4e">Adventures of Sample Man 4</a></td><td>2006</td><td><a href="/distrib.rme/distrib=102/example.htm">Example Enterprises</a></td><td></td><td class="text-center">&nbsp;</td><td class="text-center">&nbsp;</td></tr>
         </tbody></table></body></html>
         """
 
         guard let person = parse(html) else { assertionFailure("no person parsed"); return }
-        assert(person.name == "Tai", person.name)
-        assert(person.headshot?.hasSuffix("tai_f_0896.jpg") == true, person.headshot ?? "nil")
+        assert(person.name == "Jane", person.name)
+        assert(person.headshot?.hasSuffix("jane_f_0001.jpg") == true, person.headshot ?? "nil")
 
         // The label is pretty-printed across three lines in the real page.
         // Compared literally, "Performer AKA" matches nothing.
@@ -231,10 +231,10 @@ extension IAFDPersonScraper {
         // movie search parser return zero rows through a real browser.
         assert(person.credits.count == 2, "\(person.credits.count) credits")
         let first = person.credits[0]
-        assert(first.title == "24-7 35: Layin Pipe", first.title)
+        assert(first.title == "Sample Series 35: Opening Night", first.title)
         assert(first.year == 2000)
-        assert(first.distributor == "Fat Dog", first.distributor ?? "nil")
-        assert(first.notes == "Facial", first.notes ?? "nil")
+        assert(first.distributor == "Acme Video", first.distributor ?? "nil")
+        assert(first.notes == "Sample", first.notes ?? "nil")
         assert(first.url?.contains("title.rme") == true)
         // An empty notes cell is nil, not "".
         assert(person.credits[1].notes == nil)

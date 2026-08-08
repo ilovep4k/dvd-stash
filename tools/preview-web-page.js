@@ -41,7 +41,7 @@ const project = (i, over = {}) => ({
   year: 2000 + i, studio: 'Northgate Pictures', collection: i > 6 ? '! River Road' : '',
   cast, castPics: cast.slice(0, 5), preferred: ['Rin Adler', 'Sara Kowalski'],
   alsoStarring: ['Mark Hollis', 'Erik Everly'],
-  performers: ['Rin Adler'], tags: ['anal'],
+  performers: ['Rin Adler'], tags: ['sample'],
   sourceBadge: 'ISO', sourceTerm: 'iso', fpsClass: '60fps',
   fieldCadence: 'interlaced', fieldCadenceDetail: 'idet: TFF 502 of 512 frames',
   scanClass: 'interlaced', exported: i % 2 === 0, awaitingExport: i % 2 === 1,

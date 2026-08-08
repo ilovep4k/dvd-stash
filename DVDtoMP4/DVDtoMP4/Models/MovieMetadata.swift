@@ -6,8 +6,8 @@ struct SceneCredit: Codable {
     /// field through the memberwise init — a rebuild that silently drops any
     /// field added to this struct afterwards.
     var femalePerformer: String
-    /// The whole breakdown entry as written ("Scene 3: Marlee Danes, Mark
-    /// Wood") — `femalePerformer` is only its lead name, which is all the
+    /// The whole breakdown entry as written ("Scene 3: Jane Doe, Mark
+    /// Hollis") — `femalePerformer` is only its lead name, which is all the
     /// rip naming needs but not what a reader wants to see.
     var detail: String?
     /// Scene title from AdultEmpire or other enriching source.

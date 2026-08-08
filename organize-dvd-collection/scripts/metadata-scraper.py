@@ -340,7 +340,7 @@ def render_source_section(name: str, values: dict) -> list[str]:
     what the app reads and what filenames come from. But sources DISAGREE in
     ways worth seeing — measured on Night Shift 34: released 04/2003 (ADM) vs
     Apr 08 2003 (AdultEmpire); runtime 1:30:00 (AFD) vs 1 hr 26 min
-    (AdultEmpire, and the disc agrees); Kitty vs Kitty Jung vs Lil Miss Kitty
+    (AdultEmpire, and the disc agrees); Sally vs Sally Smith vs Lil Miss Sally
     for one performer. A merged file can only ever record one of those, and
     the disagreement is the evidence that the others are aliases.
 

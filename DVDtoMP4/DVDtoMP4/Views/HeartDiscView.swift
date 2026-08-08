@@ -100,9 +100,3 @@ struct HeartShape: Shape {
         return path.applying(flip)
     }
 }
-
-#Preview {
-    HeartDiscView()
-        .frame(width: 200, height: 200)
-        .padding()
-}

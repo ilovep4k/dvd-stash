@@ -23,7 +23,7 @@ Use this skill for a DVD title folder or a collection of DVD folders. It combine
 
 Use the source-specific rules in [references/metadata.md](references/metadata.md). Browse read-only, use page structure and text rather than screenshots, and do not submit credentials or upload private collection data. Search by normalized title, year, studio, and known performers; require agreement from at least two strong signals before applying a match automatically.
 
-For a strong match such as `Barnaby And The Beauties 9`, combine IAFD’s year, performers, and scene information with Adult DVD Marketplace’s product metadata, cast, and front/back cover art.
+For a strong match such as `Johnny And The Janes 9`, combine IAFD’s year, performers, and scene information with Adult DVD Marketplace’s product metadata, cast, and front/back cover art.
 
 When sources disagree, keep both values with provenance rather than silently choosing one. Ask for confirmation when there are multiple plausible releases, a title is generic, or performer/year/studio evidence conflicts.
 

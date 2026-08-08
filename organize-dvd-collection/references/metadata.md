@@ -7,31 +7,31 @@ Write one root-level `metadata.md` per title/release. This file is the durable l
 Use this structure and preserve source attribution inline:
 
 ```markdown
-# Barnaby And The Beauties 9
+# Johnny And The Janes 9
 
 ## Release
-- Title: Barnaby And The Beauties 9
+- Title: Johnny And The Janes 9
 - Series:
 - Volume/release number: 9
 - Year:
 - Format: DVD
-- Studio: Digital Sin
+- Studio: Example Studio
 - Released: 08/2004
-- SKU: 75997
-- UPC: 657447016424
-- Director: Axel Braun
+- SKU: 12345
+- UPC: 000000000000
+- Director: John Smith
 
 ## Classification
-- Category: Gonzo; Big Dicks; Interracial
+- Category: Sample Genre; Sample Category; Sample Tag
 - Alerts: Title in 79 Wishlists
 
 ## Cast
-- Essy Moore
-- Lani Lei
-- Lisa Marie
-- Lucy Thai
-- Mary Jane
-- Mr. Biggz
+- Jane Doe
+- Mary Smith
+- Sally Jones
+- Anna Brown
+- Nancy Green
+- John Smith
 
 ## IAFD
 - Year:

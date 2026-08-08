@@ -113,7 +113,7 @@ Rules that must hold, from CLAUDE.md:
 
 ## 8. Remember the title I corrected, and the page I said was right
 
-Blue Ridge Talent Search 6 is listed on IAFD as **Greater Valley Blue Ridge Talent Search 6**. The automatic lookup searched the folder name, found nothing exact, and I had to search manually and click Use This Page. Nothing remembers that — the next lookup for that project will search the wrong title again.
+Hometown Talent Search 6 is listed on IAFD as **Greater Valley Hometown Talent Search 6**. The automatic lookup searched the folder name, found nothing exact, and I had to search manually and click Use This Page. Nothing remembers that — the next lookup for that project will search the wrong title again.
 
 Two things worth persisting per project:
 
@@ -129,16 +129,16 @@ Related: issue #7 (web parity) — the web viewer's metadata relay should honour
 
 ## 10. Organize races itself: headshots and cadence run before metadata.md exists
 
-Measured on three live organize runs (Freaks Whoes & Flows 16, Sundial 9, Blue Ridge Talent Search 61). ALL THREE logged a failure that was not real, because a later step had not run yet.
+Measured on three live organize runs (Games Gags & Giggles 16, Sample Disc 9, Hometown Talent Search 61). ALL THREE logged a failure that was not real, because a later step had not run yet.
 
-Blue Ridge Talent Search 61:
+Hometown Talent Search 61:
 ```
 21:08:15 Performer pics: ... has no metadata.md yet — Find Metadata first
 21:08:18 Cadence not written to metadata.md yet — no file to write into
 21:08:19 Metadata import: Metadata created: metadata.md      <- 4s later
 ```
 
-Freaks Whoes & Flows 16:
+Games Gags & Giggles 16:
 ```
 20:59:05 Performer pics: ... has no IAFD page — faces come from IAFD's cast box
 20:59:11 Performer pics: 6 downloaded                        <- 6s later, it worked
@@ -153,50 +153,50 @@ Fix ordering rather than muting the messages: the headshot backfill and the cade
 
 Same three measured runs. Duplicated work per organize:
 
-Freaks Whoes & Flows 16 — the idet cadence probe ran TWICE, 10 seconds apart, with byte-identical results:
+Games Gags & Giggles 16 — the idet cadence probe ran TWICE, 10 seconds apart, with byte-identical results:
 ```
 20:59:05 Field cadence: → 60fps — true interlaced (idet: TFF 502, BFF 0, progressive 0)
 20:59:15 Field cadence: → 60fps — true interlaced (idet: TFF 502, BFF 0, progressive 0)
 ```
 That probe decodes ~500 frames off the disc. Doing it twice is a real disc pass wasted.
 
-Sundial 9 and Freaks both parsed the IAFD page twice:
+Sample Disc 9 and Games both parsed the IAFD page twice:
 ```
-21:04:07 Parsed Sundial 9 via the IAFD scraper definition — 9 cast, 5 scene(s)
-21:04:33 Parsed Sundial 9 via the IAFD scraper definition — 9 cast, 5 scene(s)
+21:04:07 Parsed Sample Disc 9 via the IAFD scraper definition — 9 cast, 5 scene(s)
+21:04:33 Parsed Sample Disc 9 via the IAFD scraper definition — 9 cast, 5 scene(s)
 21:04:33 IAFD: metadata.md already has an IAFD section
 ```
 The second parse happens only to discover the work was already done.
 
-Also inconsistent within one run: Sundial 9 logged 'Performer pics: 4 downloaded' then, 18s later, 'all 9 name(s) already have one'.
+Also inconsistent within one run: Sample Disc 9 logged 'Performer pics: 4 downloaded' then, 18s later, 'all 9 name(s) already have one'.
 
 
 ## 12. Organize leaves artwork unresolved — or takes none at all
 
 Two distinct artwork failures across three measured runs.
 
-**Sundial 9 — a pending decision the automatic pipeline creates and never resolves.** Organize renamed the disc's own art (front.jpg → cover-front.jpg), then the metadata import staged the scraped art beside it:
+**Sample Disc 9 — a pending decision the automatic pipeline creates and never resolves.** Organize renamed the disc's own art (front.jpg → cover-front.jpg), then the metadata import staged the scraped art beside it:
 ```
 21:03:24 organize: Renamed cover: front.jpg → cover-front.jpg
 21:04:01 Metadata import: Artwork staged: cover-front.incoming.jpg (was cover-front.jpg)
 ```
 The folder now holds cover-front.jpg AND cover-front.incoming.jpg (both faces, 2 files) waiting for a human. Staging is right when a person ran the lookup deliberately; during a hands-free organize it means every disc accumulates a decision nobody asked for. Either resolve it in-pipeline or surface it as a notice.
 
-**Freaks Whoes & Flows 16 — no cover art at all.**
+**Games Gags & Giggles 16 — no cover art at all.**
 ```
 21:00:30 Metadata import: Artwork: nothing downloaded (fetch failed or the image was a placeholder)
 ```
 The folder ends with no cover-front/back — but it contains a `JACKET_P` directory, which is the DVD's OWN jacket art sitting right there unused. Worth reading JACKET_P as a fallback before giving up.
 
-**Blue Ridge Talent Search 61** ends with both `Blue Ridge Talent Search 61 - front.jpg` and `cover-front.jpg` — the original was copied, not renamed, so every such disc keeps two copies of both faces.
+**Hometown Talent Search 61** ends with both `Hometown Talent Search 61 - front.jpg` and `cover-front.jpg` — the original was copied, not renamed, so every such disc keeps two copies of both faces.
 
 
 ## 13. Organize opens a metadata browser after it has already succeeded
 
-Freaks Whoes & Flows 16, measured:
+Games Gags & Giggles 16, measured:
 ```
-20:59:01 Marketplace matched → adultdvdmarketplace.com/dvd_view_40029.html
-20:59:11 IAFD: imported Fables Whistles And Flows 16 — 7 scene(s)
+20:59:01 Marketplace matched → adultdvdmarketplace.com/dvd_view_12345.html
+20:59:11 IAFD: imported Games Gags And Giggles 16 — 7 scene(s)
 21:00:25 Metadata: opening Adult DVD Marketplace — the automatic pass came up short
 ```
 Marketplace matched, IAFD imported seven scenes, and then the pipeline decided the automatic pass had come up short and opened a browser window anyway. The 'came up short' check is reading state from before the imports landed.
@@ -204,18 +204,18 @@ Marketplace matched, IAFD imported seven scenes, and then the pipeline decided t
 On an unattended or batch organize this is the worst kind of failure: it stops for a human on a project that was already finished. See `metadataIssues` / the opening path around ConversionViewModel.swift:4870.
 
 
-## 14. Blue Ridge Talent Search is 'Inner City …' on IAFD — needs a collection title rule
+## 14. Hometown Talent Search is 'Sample City …' on IAFD — needs a collection title rule
 
-IAFD lists this collection as **Greater Valley Blue Ridge Talent Search N**. Measured across the collection's metadata: of the projects that have an IAFD title, **3 of 3 carry the 'Inner City' prefix and none are plain** — so the prefix is not the variable.
+IAFD lists this collection as **Greater Valley Hometown Talent Search N**. Measured across the collection's metadata: of the projects that have an IAFD title, **3 of 3 carry the 'Sample City' prefix and none are plain** — so the prefix is not the variable.
 
 What varies is whether the automatic match finds it:
-- Blue Ridge Talent Search 61: matched by itself, imported 5 scenes.
-- Blue Ridge Talent Search 6: 'IAFD: 12 result(s), none an exact match'.
-- Blue Ridge Talent Search 10: 'IAFD: 2 result(s), none an exact match'.
+- Hometown Talent Search 61: matched by itself, imported 5 scenes.
+- Hometown Talent Search 6: 'IAFD: 12 result(s), none an exact match'.
+- Hometown Talent Search 10: 'IAFD: 2 result(s), none an exact match'.
 
-`titlesMatch` normalises to letters+digits, so 'Greater Valley Blue Ridge Talent Search 6' never equals 'Blue Ridge Talent Search 6' — the successes are the cases where the search happened to return something the matcher accepted, not the rule working.
+`titlesMatch` normalises to letters+digits, so 'Greater Valley Hometown Talent Search 6' never equals 'Hometown Talent Search 6' — the successes are the cases where the search happened to return something the matcher accepted, not the rule working.
 
-Wanted: a per-collection title rule, so a folder inside `! Blue Ridge Talent Search Collection` searches IAFD as 'Inner City <title>'. The collection parent is already a first-class concept (`DVDProject.collection`, `scanLibrary`'s `!`/`~` handling), so it is the natural place to hang it.
+Wanted: a per-collection title rule, so a folder inside `! Hometown Talent Search Collection` searches IAFD as 'Sample City <title>'. The collection parent is already a first-class concept (`DVDProject.collection`, `scanLibrary`'s `!`/`~` handling), so it is the natural place to hang it.
 
 Should compose with #8 (remember the page the user confirmed): a rule gets the first match right, a remembered URL makes it permanent.
 

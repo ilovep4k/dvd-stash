@@ -51,6 +51,18 @@ enum IAFDPersonScraper {
         let html = try await BrowserSession.shared.fetchHTML(from: url) {
             $0.range(of: #"<h1>"#, options: .caseInsensitive) != nil
         }
+        // A definition with a person spec wins, as everywhere else: site
+        // knowledge belongs in data. The hand-written parser below survives
+        // as the fallback until the strip removes it.
+        if let scraped = ScraperEngine.shared.parsePerson(html: html, url: url) {
+            return IAFDPerson(name: scraped.name, headshot: scraped.headshot,
+                              facts: scraped.facts,
+                              credits: scraped.credits.map {
+                                  .init(title: $0.title, year: $0.year,
+                                        distributor: $0.distributor,
+                                        notes: $0.notes, url: $0.url)
+                              })
+        }
         guard let person = parse(html) else { throw Failure.notAPersonPage }
         return person
     }

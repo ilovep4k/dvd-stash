@@ -26,10 +26,16 @@ struct ScraperDefinition: Codable {
     var movie: MovieSpec?
     /// Order in the Find Metadata menu and in an automatic run — lower first.
     /// The release-facts sources go before the credits sources, because a
-    /// Marketplace match feeds the IAFD lookup the exact title to search for.
-    /// Absent sorts last, alphabetically, so a dropped-in definition appears
-    /// without having to claim a rank.
+    /// Marketplace match feeds the credits lookup the exact title to search
+    /// for. Absent sorts last, alphabetically, so a dropped-in definition
+    /// appears without having to claim a rank.
     var priority: Int?
+    /// How to run and read this site's title search. `= nil` so definitions
+    /// written before the key existed still decode, and StashScraperImport's
+    /// memberwise construction still compiles.
+    var search: SearchSpec? = nil
+    /// How to read a performer page. Same story.
+    var person: PersonSpec? = nil
 
     struct Field: Codable {
         let xpath: String
@@ -70,6 +76,85 @@ struct ScraperDefinition: Codable {
         let rows: String
         let number: String
         let performers: String
+    }
+
+    struct SearchSpec: Codable {
+        /// "…?searchstring={query}" — {query} is the transformed,
+        /// percent-encoded title.
+        let url: String
+        /// Applied to the raw title BEFORE encoding. A site's measured search
+        /// quirks live here as data — commas removed rather than escaped, an
+        /// ampersand spelled out — because each one cost a real lookup that
+        /// returned zero results to learn, and hardcoding them meant only one
+        /// site could ever have them.
+        var queryTransforms: [Field.Step]?
+        /// Any of these appearing in the page (case-insensitive) means the
+        /// results have rendered. Without a readiness marker, "still loading"
+        /// and "no such film" are the same empty list.
+        var readyMarkers: [String]?
+        /// One node per candidate row.
+        let rows: String
+        let title: String
+        var href: String?
+        /// Node(s) whose text carries a standalone 4-digit year.
+        var year: String?
+    }
+
+    struct PersonSpec: Codable {
+        var name: Field?
+        var headshot: Field?
+        var facts: FactsSpec?
+        var credits: CreditsSpec?
+
+        struct FactsSpec: Codable {
+            /// One node per label; `value` is evaluated relative to it.
+            let labels: String
+            let value: String
+            /// Values that mean the site has no answer ("No data") — those
+            /// are absences, not facts.
+            var absentMarkers: [String]?
+        }
+
+        struct CreditsSpec: Codable {
+            let rows: String
+            let title: String
+            var href: String?
+            var year: String?
+            var distributor: String?
+            var notes: String?
+        }
+    }
+}
+
+/// One performer's page, as a definition reads it: their facts, their
+/// picture, and everything they are credited in. Stored against the NAME in
+/// the performer database, where every project that credits them can see it.
+struct ScrapedPerson: Equatable, Identifiable {
+    var id: String { name }
+    var name: String
+    var headshot: String?
+    /// The biodata table, label → value, in page order. Pairs rather than
+    /// named fields: sites add and drop rows, and a struct with sixteen
+    /// optional properties would need editing every time.
+    var facts: [(label: String, value: String)]
+    var credits: [Credit]
+
+    struct Credit: Equatable {
+        var title: String
+        var year: Int?
+        var distributor: String?
+        var notes: String?
+        var url: String?
+    }
+
+    static func == (a: ScrapedPerson, b: ScrapedPerson) -> Bool {
+        a.name == b.name && a.headshot == b.headshot && a.credits == b.credits
+            && a.facts.map(\.label) == b.facts.map(\.label)
+            && a.facts.map(\.value) == b.facts.map(\.value)
+    }
+
+    func fact(_ label: String) -> String? {
+        facts.first { $0.label.caseInsensitiveCompare(label) == .orderedSame }?.value
     }
 }
 
@@ -244,6 +329,164 @@ final class ScraperEngine {
                             scraperName: definition.name)
     }
 
+    // MARK: - Search
+
+    /// The definition the credits lookups should use: it can search, and its
+    /// movie page yields scene credits. Derived from capability, never from a
+    /// name — the binary must not know what any site is called.
+    var creditsDefinition: ScraperDefinition? {
+        definitions().filter { $0.search != nil && $0.movie?.scenes != nil }
+            .sorted { ($0.priority ?? .max, $0.name) < ($1.priority ?? .max, $1.name) }
+            .first
+    }
+
+    /// The full search URL for a title, with the definition's query
+    /// transforms applied and the result percent-encoded.
+    static func searchURL(for title: String, definition: ScraperDefinition) -> URL? {
+        guard let spec = definition.search else { return nil }
+        var value = title
+        for step in spec.queryTransforms ?? [] {
+            guard let pattern = step.regex,
+                  let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let range = NSRange(value.startIndex..., in: value)
+            value = regex.stringByReplacingMatches(in: value, range: range,
+                                                   withTemplate: step.with ?? "")
+        }
+        value = value.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        // Query delimiters can never reach the URL raw — left unescaped by
+        // .urlQueryAllowed they would split the URL itself.
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+?;,#")
+        let encoded = value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+        return URL(string: spec.url.replacingOccurrences(of: "{query}", with: encoded))
+    }
+
+    /// Has this search page finished rendering? Only a marker from the spec
+    /// can answer — an empty results table and a page still drawing look
+    /// identical without one. No markers means "any HTML counts".
+    static func searchIsReady(_ html: String, spec: ScraperDefinition.SearchSpec) -> Bool {
+        guard let markers = spec.readyMarkers, !markers.isEmpty else { return true }
+        return markers.contains { html.range(of: $0, options: .caseInsensitive) != nil }
+    }
+
+    /// Candidate rows out of a results page. XPath works on the tidied DOM,
+    /// which is what makes this immune to the trap the old string parser fell
+    /// into: DataTables decorating the sorted column as
+    /// `<td class="sorting_1">` once a real browser has drawn the page.
+    func parseSearch(html: String, definition: ScraperDefinition, base: URL? = nil)
+        -> [ScraperSearchResult] {
+        guard let spec = definition.search,
+              let data = html.data(using: .utf8),
+              let document = try? XMLDocument(data: data, options: [.documentTidyHTML])
+        else { return [] }
+        var results: [ScraperSearchResult] = []
+        var seen = Set<String>()
+        for row in nodes(spec.rows, in: document) {
+            guard let title = text(spec.title, under: row).map(Self.squashed),
+                  !title.isEmpty else { continue }
+            let href = spec.href.flatMap { text($0, under: row) }
+            let url = href.map { Self.absolute($0, base: base ?? URL(string: spec.url)) } ?? ""
+            guard seen.insert(url.isEmpty ? title : url).inserted else { continue }
+            results.append(ScraperSearchResult(title: title,
+                                               year: Self.year(in: spec.year, under: row, engine: self),
+                                               url: url))
+        }
+        return results
+    }
+
+    // MARK: - Person pages
+
+    /// A performer page, read with whichever definition claims its host.
+    /// nil when no definition matches or the page has no name on it — a
+    /// challenge page or an error must be refused rather than stored as a
+    /// performer with no name.
+    func parsePerson(html: String, url: URL) -> ScrapedPerson? {
+        guard let definition = definition(for: url) else { return nil }
+        return parsePerson(html: html, url: url, definition: definition)
+    }
+
+    func parsePerson(html: String, url: URL, definition: ScraperDefinition) -> ScrapedPerson? {
+        guard let spec = definition.person,
+              let data = html.data(using: .utf8),
+              let document = try? XMLDocument(data: data, options: [.documentTidyHTML])
+        else { return nil }
+
+        guard let name = spec.name.flatMap({ first(spec: $0, in: document) })
+            .map(Self.squashed), !name.isEmpty else { return nil }
+
+        var facts: [(label: String, value: String)] = []
+        if let factSpec = spec.facts {
+            for labelNode in nodes(factSpec.labels, in: document) {
+                // The label can be pretty-printed across lines and the value
+                // can be a different ELEMENT than its siblings (a div where
+                // every other row is a p) — both cost a whole field when the
+                // reading assumes one shape, so labels squash and the value
+                // xpath decides its own element test.
+                guard let label = text(".", under: labelNode).map(Self.squashed), !label.isEmpty,
+                      let value = text(factSpec.value, under: labelNode).map(Self.squashed),
+                      !value.isEmpty else { continue }
+                // "No data" is the site saying it doesn't know: an absence,
+                // not a fact worth storing.
+                guard !(factSpec.absentMarkers ?? []).contains(where: {
+                    value.caseInsensitiveCompare($0) == .orderedSame }) else { continue }
+                facts.append((label, value))
+            }
+        }
+
+        var credits: [ScrapedPerson.Credit] = []
+        if let creditSpec = spec.credits {
+            for row in nodes(creditSpec.rows, in: document) {
+                guard let title = text(creditSpec.title, under: row).map(Self.squashed),
+                      !title.isEmpty else { continue }
+                let href = creditSpec.href.flatMap { text($0, under: row) }
+                // An empty notes cell is nil, not "".
+                credits.append(.init(
+                    title: title,
+                    year: Self.year(in: creditSpec.year, under: row, engine: self),
+                    distributor: creditSpec.distributor.flatMap { text($0, under: row) }
+                        .map(Self.squashed).flatMap { $0.isEmpty ? nil : $0 },
+                    notes: creditSpec.notes.flatMap { text($0, under: row) }
+                        .map(Self.squashed).flatMap { $0.isEmpty ? nil : $0 },
+                    url: href.map { Self.absolute($0, base: url) }))
+            }
+        }
+
+        return ScrapedPerson(name: name,
+                             headshot: spec.headshot.flatMap { first(spec: $0, in: document) },
+                             facts: facts, credits: credits)
+    }
+
+    // MARK: - Shared pieces
+
+    /// A relative link opens nothing and fails silently — resolve every href
+    /// against the page (or the definition's own search URL) before it leaves
+    /// the engine.
+    static func absolute(_ href: String, base: URL?) -> String {
+        let trimmed = href.trimmingCharacters(in: .whitespaces)
+        if trimmed.lowercased().hasPrefix("http") { return trimmed }
+        guard let base, let resolved = URL(string: trimmed, relativeTo: base) else { return trimmed }
+        return resolved.absoluteString
+    }
+
+    static func squashed(_ s: String) -> String {
+        s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The first standalone 4-digit year in the named cell(s) — "lives in a
+    /// later cell" is as much as any site promises.
+    private static func year(in xpath: String?, under row: XMLNode, engine: ScraperEngine) -> Int? {
+        guard let xpath else { return nil }
+        for node in engine.nodes(xpath, in: row) {
+            guard let value = node.stringValue else { continue }
+            if let match = value.range(of: #"\b(19|20)\d{2}\b"#, options: .regularExpression) {
+                return Int(value[match])
+            }
+        }
+        return nil
+    }
+
     // MARK: - XPath helpers
 
     private func nodes(_ xpath: String, in node: XMLNode) -> [XMLNode] {
@@ -270,3 +513,163 @@ final class ScraperEngine {
         return value
     }
 }
+
+#if DEBUG
+extension ScraperEngine {
+    /// The engine's traps, pinned against a SYNTHETIC definition and markup
+    /// whose SHAPES were captured from live pages (names scrubbed). The site
+    /// knowledge itself ships as data in a plugins repo — what must never
+    /// regress here is the MECHANISM: each of these shapes once cost a whole
+    /// feature when a parser assumed the simpler one.
+    static func selfTest() {
+        let json = """
+        {
+          "name": "TestSite",
+          "hosts": ["example.test"],
+          "search": {
+            "url": "https://www.example.test/results.asp?searchstring={query}",
+            "queryTransforms": [
+              { "regex": "&", "with": " and " },
+              { "regex": "[^\\\\p{L}\\\\p{N} '-]", "with": " " }
+            ],
+            "readyMarkers": ["comprehensive search results", "id=\\"titleresult\\""],
+            "rows": "//table[@id='titleresult']//tr[.//a[contains(@href,'title.rme')]]",
+            "title": ".//a[contains(@href,'title.rme')]",
+            "href": ".//a[contains(@href,'title.rme')]/@href",
+            "year": "./td"
+          },
+          "person": {
+            "name": { "xpath": "//h1" },
+            "headshot": { "xpath": "//img[contains(@src,'/headshots/')]/@src" },
+            "facts": {
+              "labels": "//p[@class='bioheading']",
+              "value": "./following-sibling::*[1][self::p or self::div][@class='biodata']",
+              "absentMarkers": ["No data"]
+            },
+            "credits": {
+              "rows": "//table[@id='personal']//tr[.//a[contains(@href,'title.rme')]]",
+              "title": ".//a[contains(@href,'title.rme')]",
+              "href": ".//a[contains(@href,'title.rme')]/@href",
+              "year": "./td[2]",
+              "distributor": ".//a[contains(@href,'distrib')]",
+              "notes": ".//i"
+            }
+          }
+        }
+        """
+        guard let definition = try? JSONDecoder().decode(ScraperDefinition.self,
+                                                         from: Data(json.utf8)) else {
+            assertionFailure("the synthetic definition must decode"); return
+        }
+
+        // A definition written before search/person existed still decodes.
+        let legacy = """
+        { "name": "Old", "hosts": ["old.test"],
+          "movie": { "title": { "xpath": "//h1" } } }
+        """
+        let old = try? JSONDecoder().decode(ScraperDefinition.self, from: Data(legacy.utf8))
+        assert(old != nil && old?.search == nil && old?.person == nil,
+               "new keys must be optional or every shipped definition breaks")
+
+        // Query building. Each rule was measured against a live site: commas
+        // REMOVED (percent-encoding them preserves the zero results), the
+        // ampersand SPELLED OUT, an apostrophe inside a word left alone.
+        func query(_ title: String) -> String {
+            searchURL(for: title, definition: definition)!.absoluteString
+                .components(separatedBy: "searchstring=").last ?? ""
+        }
+        assert(query("Games, Gags, and Giggles 2") == "Games%20Gags%20and%20Giggles%202",
+               query("Games, Gags, and Giggles 2"))
+        assert(!query("A, B").contains("%2C"), "a comma must be gone, not escaped")
+        assert(query("Atlas Rising!") == "Atlas%20Rising", "trailing punctuation goes")
+        assert(query("Bramble & Vine 5") == "Bramble%20and%20Vine%205", "spelled out, not dropped")
+        assert(query("Rollin N' Thunder").contains("N'"), "in-word apostrophes stay")
+        assert(!query("Rock & Roll").contains("&"), "query delimiters can't reach the URL")
+
+        // Readiness: the heading is on the page whether or not anything
+        // matched, so it separates "still loading" from an answer.
+        let spec = definition.search!
+        assert(searchIsReady("<body>comprehensive search results</body>", spec: spec))
+        assert(!searchIsReady("<html><head></head><body></body></html>", spec: spec),
+               "a bare shell is still loading, not an empty result")
+
+        // BOTH shapes of the same results page: what the server sends, and
+        // what a real browser hands back after DataTables decorates the
+        // sorted column. The old string parser matched the first and not the
+        // second, so every search through the browser transport — the only
+        // transport that passes the challenge — reported zero results.
+        let serverRow = """
+        <table id="titleresult"><tbody><tr><td><a href="https://www.example.test/title.rme/id=0c3d4e5f">Sample Movie 9</a></td>\
+        <td>2001</td><td>Example Video</td><td></td></tr></tbody></table>
+        """
+        let browserRow = """
+        <table id="titleresult" class="table display dataTable no-footer"><tbody><!-- RESULT ITEM END --> \
+        <tr class="odd"><td class="sorting_1"><a href="https://www.example.test/title.rme/id=0c3d4e5f">Sample Movie 9</a></td>\
+        <td>2001</td><td>Example Video</td><td></td>\
+        <td class="text-center"><a href="buymovie.rme/movieid=12345">X</a></td></tr></tbody></table>
+        """
+        for (label, html) in [("server", serverRow), ("browser", browserRow)] {
+            let hits = shared.parseSearch(html: html, definition: definition)
+            assert(hits.count == 1, "\(label): expected one hit, got \(hits.count)")
+            assert(hits[0].title == "Sample Movie 9", "\(label): \(hits[0].title)")
+            assert(hits[0].year == 2001, "\(label): year")
+            assert(hits[0].url.contains("title.rme"), "\(label): url")
+        }
+        assert(shared.parseSearch(html: "<body>comprehensive search results</body>",
+                                  definition: definition).isEmpty,
+               "no table at all is a genuine miss, not a parse failure")
+
+        // The person page, markup shapes captured live: the biodata value is
+        // a DIV for exactly one field where every other is a P, the label is
+        // pretty-printed across three lines, and the filmography's first cell
+        // is DataTables' decorated one.
+        let personHTML = """
+        <html><body><h1>Jane</h1>
+        <img title="Photo of Jane" alt="Photo of Jane" src="https://www.example.test/graphics/headshots/jane_f_0001.jpg">
+        <p class="bioheading">
+                            Performer
+                            AKA</p><div class="biodata">
+        \t\tNo known aliases
+
+        </div>
+        <p class="bioheading">Birthday</p><p class="biodata"><a href="/calendar.asp?calmonth=11">November 23, 1979</a> (46 years old)</p>
+        <p class="bioheading">Gender</p><p class="biodata">Woman</p>
+        <p class="bioheading">Height</p><p class="biodata">No data</p>
+        <table id="personal"><tbody>
+        <tr class="odd"><td class="sorting_1"><a href="https://www.example.test/title.rme/id=0a1b2c3d">Sample Series 35: Opening Night</a></td><td>2000</td><td><a href="/distrib.rme/distrib=101/acme%2dvideo.htm">Acme Video</a></td><td><i>Sample</i></td><td class="text-center">&nbsp;</td><td class="text-center">&nbsp;</td></tr>
+        <tr class="even"><td class="sorting_1"><a href="https://www.example.test/title.rme/id=0b2c3d4e">Adventures of Sample Man 4</a></td><td>2006</td><td><a href="/distrib.rme/distrib=102/example.htm">Example Enterprises</a></td><td></td><td class="text-center">&nbsp;</td><td class="text-center">&nbsp;</td></tr>
+        </tbody></table></body></html>
+        """
+        let pageURL = URL(string: "https://www.example.test/person.rme/id=1")!
+        guard let person = shared.parsePerson(html: personHTML, url: pageURL,
+                                              definition: definition) else {
+            assertionFailure("no person parsed"); return
+        }
+        assert(person.name == "Jane", person.name)
+        assert(person.headshot?.hasSuffix("jane_f_0001.jpg") == true, person.headshot ?? "nil")
+        assert(person.fact("Performer AKA") == "No known aliases",
+               "a pretty-printed label and a div value are both real: \(person.fact("Performer AKA") ?? "nil")")
+        assert(person.facts.contains { $0.label == "Gender" && $0.value == "Woman" })
+        assert(person.fact("Height") == nil, "No data is not a value")
+        assert(person.credits.count == 2, "\(person.credits.count) credits")
+        let first = person.credits[0]
+        assert(first.title == "Sample Series 35: Opening Night", first.title)
+        assert(first.year == 2000)
+        assert(first.distributor == "Acme Video", first.distributor ?? "nil")
+        assert(first.notes == "Sample", first.notes ?? "nil")
+        assert(first.url?.contains("title.rme") == true)
+        assert(person.credits[1].notes == nil, "an empty notes cell is nil, not empty")
+
+        // A relative link opens nothing and fails silently.
+        assert(absolute("/person.rme/id=1", base: pageURL)
+               == "https://www.example.test/person.rme/id=1")
+        assert(absolute("https://www.example.test/person.rme/id=1", base: pageURL)
+               == "https://www.example.test/person.rme/id=1")
+
+        // A page with no name is a challenge page or an error, and must be
+        // refused rather than stored as a performer with no name.
+        assert(shared.parsePerson(html: "<html><body>Just a moment…</body></html>",
+                                  url: pageURL, definition: definition) == nil)
+    }
+}
+#endif

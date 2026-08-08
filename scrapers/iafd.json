@@ -3,6 +3,35 @@
   "hosts": ["iafd.com"],
   "landingURL": "https://www.iafd.com/",
   "searchURL": "https://www.iafd.com/results.asp?searchtype=comprehensive&searchstring={query}",
+  "search": {
+    "url": "https://www.iafd.com/results.asp?searchtype=comprehensive&searchstring={query}",
+    "queryTransforms": [
+      { "regex": "&", "with": " and " },
+      { "regex": "[^\\p{L}\\p{N} '-]", "with": " " }
+    ],
+    "readyMarkers": ["comprehensive search results", "id=\"titleresult\""],
+    "rows": "//table[@id='titleresult']//tr[.//a[contains(@href,'title.rme')]]",
+    "title": ".//a[contains(@href,'title.rme')]",
+    "href": ".//a[contains(@href,'title.rme')]/@href",
+    "year": "./td"
+  },
+  "person": {
+    "name": { "xpath": "//h1" },
+    "headshot": { "xpath": "//img[contains(@src,'/headshots/')]/@src" },
+    "facts": {
+      "labels": "//p[@class='bioheading']",
+      "value": "./following-sibling::*[1][self::p or self::div][@class='biodata']",
+      "absentMarkers": ["No data"]
+    },
+    "credits": {
+      "rows": "//table[@id='personal']//tr[.//a[contains(@href,'title.rme')]]",
+      "title": ".//a[contains(@href,'title.rme')]",
+      "href": ".//a[contains(@href,'title.rme')]/@href",
+      "year": "./td[2]",
+      "distributor": ".//a[contains(@href,'distrib')]",
+      "notes": ".//i"
+    }
+  },
   "movie": {
     "title": {
       "xpath": "//h1",

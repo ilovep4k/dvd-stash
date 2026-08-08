@@ -164,11 +164,20 @@ actor MetadataFetcher {
                             allPerformers: settled, sourceURL: url.absoluteString)
     }
 
-    /// Search IAFD by movie title and scrape the candidate rows.
+    /// Search the credits site by movie title and scrape the candidate rows.
     func search(title: String) async throws -> [ScraperSearchResult] {
         #if DEBUG
         _ = Self.selfTest
         #endif
+        // A definition that can search wins, as with parseMovie: site
+        // knowledge belongs in data, not Swift. The hand-written path below
+        // survives as the fallback until the strip removes it.
+        if let definition = ScraperEngine.shared.creditsDefinition,
+           let spec = definition.search,
+           let url = ScraperEngine.searchURL(for: title, definition: definition) {
+            let html = try await fetchHTML(from: url) { ScraperEngine.searchIsReady($0, spec: spec) }
+            return ScraperEngine.shared.parseSearch(html: html, definition: definition, base: url)
+        }
         let encoded = Self.searchQuery(for: title)
         guard let url = URL(string: "https://www.iafd.com/results.asp?searchtype=comprehensive&searchstring=\(encoded)") else {
             throw MetadataFetchError.fetchFailed("Invalid search URL")

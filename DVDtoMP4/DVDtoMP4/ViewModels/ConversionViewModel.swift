@@ -2285,6 +2285,10 @@ final class ConversionViewModel {
             if plan.runs(.tidy, auto: true) {
                 beginStep(.tidy, "Organizing folder…", for: folder, expected: 12)
                 job?.advance(step: 0, progress: 0)
+                // Saved source pages import NATIVELY before the zsh pass:
+                // the script skips its own python import once metadata.md
+                // exists, which is how that path retires without editing it.
+                await importSavedMetadataPages(of: current)
                 await organizeFolderAsync(folder)
                 current = projects.first { $0.folderURL == folder } ?? project
                 tidyProject(current)
@@ -4672,6 +4676,34 @@ final class ConversionViewModel {
     @MainActor
     func importMetadataFile(_ htmlURL: URL, site: MetadataSite, project: DVDProject,
                             sourceURL: String? = nil) async {
+        // Native import first: the engine parses with the page's definition
+        // and MetadataImport writes. A saved file names no host, so the
+        // definition is sniffed from the markup and the URL recovered from
+        // the page's own canonical link. The vendored python stays as the
+        // fallback until the strip removes it.
+        if let html = try? String(contentsOf: htmlURL, encoding: .utf8),
+           let (pageURL, definition) = MetadataImport.resolve(html: html, declaredURL: sourceURL) {
+            do {
+                var options = MetadataImport.Options()
+                options.replaceArtwork = metadataBrowserReplacesArtwork
+                options.stageArtwork = !metadataBrowserReplacesArtwork
+                options.sourceURL = sourceURL
+                let messages = try await MetadataImport.run(html: html, url: pageURL,
+                                                            projectFolder: project.folderURL,
+                                                            options: options)
+                let summary = messages.joined(separator: "; ")
+                log("Metadata import: \(summary)")
+                logProjectEvent(project.folderURL, "Metadata import (\(definition.name)): \(summary)")
+                // A facts site done → chase the credits site automatically,
+                // exactly as the python path did for the Marketplace.
+                await finishMetadataImport(project: project, sourceLabel: definition.name,
+                                           chaseCredits: definition.movie?.scenes == nil)
+                return
+            } catch {
+                log("Native metadata import failed (\(error.localizedDescription)) — falling back to the python writer",
+                    level: .warning)
+            }
+        }
         guard let scraper = settings.vendoredScript("metadata-scraper.py") else {
             log("Metadata import: \(MetadataBrowserError.scraperMissing.localizedDescription)", level: .error)
             return
@@ -4732,51 +4764,93 @@ final class ConversionViewModel {
             if process.terminationStatus == 0 {
                 log("Metadata import: \(output.isEmpty ? "done" : output)")
                 logProjectEvent(project.folderURL, "Metadata import (\(site.label)): \(output.isEmpty ? "done" : output)")
-                ProjectMetadataService.invalidate(project.folderURL)
-                noteDiscFeatures(of: project)
-                // Scans arrive with a slab of scanner-bed white down one edge
-                // often enough to be worth checking every download.
-                for cover in CoverChange.coverFiles(in: project.folderURL) {
-                    if let trim = CoverArt.trimWhiteBorder(at: cover) {
-                        log("Cover: trimmed white border on \(cover.lastPathComponent) — \(trim)")
-                        CoverThumbs.invalidate([cover])
-                    }
-                    // Freshly downloaded poster art arrives at whatever the
-                    // source chose to serve — 1.3 MB on average across this
-                    // library and up to 30 MB. Nothing ever draws it wider
-                    // than a few hundred points, and every one of those bytes
-                    // crosses SMB each time a page needs the cover.
-                    //
-                    // Only `cover-*` files, which are the ones this import
-                    // just wrote. Loose artwork a person put in the folder is
-                    // theirs and is not touched.
-                    if let saving = ImageOptimizer.optimize(at: cover) {
-                        log("Cover: optimized \(cover.lastPathComponent) — \(saving.text)")
-                        CoverThumbs.invalidate([cover])
-                    }
-                }
-                refreshProject(project)
-                if metadataBrowserReplacesArtwork {
-                    // Already replaced, so there is nothing to confirm. Drop
-                    // the cached thumbnails or the page keeps drawing the old
-                    // cover from a decode that is no longer on disk.
-                    CoverThumbs.invalidate(CoverChange.coverFiles(in: project.folderURL))
-                    log("Artwork updated from \(site.label)")
-                    logProjectEvent(project.folderURL, "Artwork updated from \(site.label)")
-                } else {
-                    pendingCoverChange = CoverChange(project: project)
-                }
-                // Marketplace done → try IAFD automatically (scene data +
-                // performers). No exact match / DNS-blocked → logged, the
-                // user finishes by hand.
-                if site == .marketplace {
-                    await autoFetchIAFD(for: project)
-                }
+                await finishMetadataImport(project: project, sourceLabel: site.label,
+                                           chaseCredits: site == .marketplace)
             } else {
                 log("Metadata import failed: \(output)", level: .error)
             }
         } catch {
             log("Metadata import failed: \(error.localizedDescription)", level: .error)
+        }
+    }
+
+    /// Saved source pages ("Metadata Sources/*.html") imported natively, as
+    /// one batch so a fresh metadata.md merges every page rather than the
+    /// first one processed. Organize's hands-free pass: covers land directly
+    /// when absent and existing art is left alone.
+    @MainActor
+    private func importSavedMetadataPages(of project: DVDProject) async {
+        let folder = project.folderURL
+        guard !FileManager.default.fileExists(
+            atPath: ProjectLayout.metadataMarkdown(of: folder).path) else { return }
+        let dir = folder.appendingPathComponent("Metadata Sources", isDirectory: true)
+        let pages = ((try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { ["html", "htm"].contains($0.pathExtension.lowercased()) }
+        var batch: [(html: String, url: URL)] = []
+        for page in pages {
+            guard let html = try? String(contentsOf: page, encoding: .utf8),
+                  let (url, _) = MetadataImport.resolve(html: html, declaredURL: nil)
+            else { continue }
+            batch.append((html, url))
+        }
+        guard !batch.isEmpty else { return }
+        do {
+            let messages = try await MetadataImport.runBatch(pages: batch, projectFolder: folder,
+                                                             options: MetadataImport.Options())
+            log("Saved pages: \(messages.joined(separator: "; "))")
+            logProjectEvent(folder, "Saved pages import: \(messages.joined(separator: "; "))")
+            ProjectMetadataService.invalidate(folder)
+        } catch {
+            log("Saved pages import failed: \(error.localizedDescription)", level: .warning)
+        }
+    }
+
+    /// Everything both import paths do after the writer has run: cache
+    /// invalidation, cover cleanup, artwork confirmation, and the automatic
+    /// credits chase for a facts-only source.
+    @MainActor
+    private func finishMetadataImport(project: DVDProject, sourceLabel: String,
+                                      chaseCredits: Bool) async {
+        ProjectMetadataService.invalidate(project.folderURL)
+        noteDiscFeatures(of: project)
+        // Scans arrive with a slab of scanner-bed white down one edge
+        // often enough to be worth checking every download.
+        for cover in CoverChange.coverFiles(in: project.folderURL) {
+            if let trim = CoverArt.trimWhiteBorder(at: cover) {
+                log("Cover: trimmed white border on \(cover.lastPathComponent) — \(trim)")
+                CoverThumbs.invalidate([cover])
+            }
+            // Freshly downloaded poster art arrives at whatever the
+            // source chose to serve — 1.3 MB on average across this
+            // library and up to 30 MB. Nothing ever draws it wider
+            // than a few hundred points, and every one of those bytes
+            // crosses SMB each time a page needs the cover.
+            //
+            // Only `cover-*` files, which are the ones this import
+            // just wrote. Loose artwork a person put in the folder is
+            // theirs and is not touched.
+            if let saving = ImageOptimizer.optimize(at: cover) {
+                log("Cover: optimized \(cover.lastPathComponent) — \(saving.text)")
+                CoverThumbs.invalidate([cover])
+            }
+        }
+        refreshProject(project)
+        if metadataBrowserReplacesArtwork {
+            // Already replaced, so there is nothing to confirm. Drop
+            // the cached thumbnails or the page keeps drawing the old
+            // cover from a decode that is no longer on disk.
+            CoverThumbs.invalidate(CoverChange.coverFiles(in: project.folderURL))
+            log("Artwork updated from \(sourceLabel)")
+            logProjectEvent(project.folderURL, "Artwork updated from \(sourceLabel)")
+        } else {
+            pendingCoverChange = CoverChange(project: project)
+        }
+        // A facts source done → try the credits site automatically (scene
+        // data + performers). No exact match / DNS-blocked → logged, the
+        // user finishes by hand.
+        if chaseCredits {
+            await autoFetchIAFD(for: project)
         }
     }
 

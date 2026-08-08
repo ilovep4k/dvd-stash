@@ -1,5 +1,7 @@
 {
   "name": "Adult DVD Marketplace",
+  "slug": "adm",
+  "priority": 20,
   "hosts": [
     "adultdvdmarketplace.com"
   ],
@@ -82,6 +84,33 @@
           }
         ]
       }
+    },
+    "artwork": {
+      "front": [
+        {
+          "xpath": "//a[contains(@href,'ivd_large_front_image')]/@href"
+        },
+        {
+          "xpath": "//a[contains(translate(@href,'FRONT','front'),'front')][contains(@href,'.jpg')]/@href"
+        },
+        {
+          "xpath": "//div[contains(@class,'images-block')]//img/@src",
+          "postProcess": [
+            {
+              "regex": "^(.*)/images/[^/]+(?:/\\d+)?/(\\d+)\\.jpg$",
+              "with": "$1/images/ivd_large_front_image/$2.jpg"
+            }
+          ]
+        }
+      ],
+      "back": [
+        {
+          "xpath": "//a[contains(@href,'ivd_large_back_image')]/@href"
+        },
+        {
+          "xpath": "//a[contains(translate(@href,'BACKREBACK','backreback'),'back') or contains(@href,'rear')][contains(@href,'.jpg')]/@href"
+        }
+      ]
     }
   }
 }

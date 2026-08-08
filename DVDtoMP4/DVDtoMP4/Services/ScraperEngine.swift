@@ -36,6 +36,15 @@ struct ScraperDefinition: Codable {
     var search: SearchSpec? = nil
     /// How to read a performer page. Same story.
     var person: PersonSpec? = nil
+    /// Short stable identifier used in per-source filenames
+    /// (Metadata/scraper-<slug>.md). Existing libraries were written by a
+    /// writer with its own abbreviations, so a definition can claim the one
+    /// already on disk rather than orphaning every project's record.
+    var slug: String? = nil
+
+    var effectiveSlug: String {
+        slug ?? name.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
 
     struct Field: Codable {
         let xpath: String
@@ -56,6 +65,15 @@ struct ScraperDefinition: Codable {
         var scenes: SceneSpec?
         /// Anything else worth keeping, by label: Released, SKU, UPC, …
         var fields: [String: Field]?
+        /// Cover art URLs on the movie page, tried in order. Data rather
+        /// than code for the same reason as everything else here: which img
+        /// is the front cover is a fact about a site.
+        var artwork: ArtworkSpec?
+    }
+
+    struct ArtworkSpec: Codable {
+        var front: [Field]?
+        var back: [Field]?
     }
 
     struct CastSpec: Codable {
@@ -245,6 +263,24 @@ final class ScraperEngine {
         return definitions().first { definition in
             definition.hosts.contains { host == $0 || host.hasSuffix("." + $0) }
         }
+    }
+
+    /// Which definition claims a page SAVED TO DISK, where no URL survives:
+    /// the site's own hostname is all over its markup (canonical links,
+    /// asset URLs), so the definition whose hosts appear most wins.
+    func definition(forSavedPage html: String) -> ScraperDefinition? {
+        Self.definition(forSavedPage: html, among: definitions())
+    }
+
+    static func definition(forSavedPage html: String,
+                           among candidates: [ScraperDefinition]) -> ScraperDefinition? {
+        let lowered = html.lowercased()
+        let scored = candidates.map { definition in
+            (definition, definition.hosts.reduce(0) { count, host in
+                count + lowered.components(separatedBy: host.lowercased()).count - 1
+            })
+        }
+        return scored.filter { $0.1 > 0 }.max { $0.1 < $1.1 }?.0
     }
 
     // MARK: - Parsing
@@ -455,6 +491,24 @@ final class ScraperEngine {
         return ScrapedPerson(name: name,
                              headshot: spec.headshot.flatMap { first(spec: $0, in: document) },
                              facts: facts, credits: credits)
+    }
+
+    /// Cover URLs off a movie page, resolved absolute. Either side nil when
+    /// the definition has no artwork spec or nothing matched.
+    func artworkURLs(html: String, url: URL) -> (front: URL?, back: URL?) {
+        guard let spec = definition(for: url)?.movie?.artwork,
+              let data = html.data(using: .utf8),
+              let document = try? XMLDocument(data: data, options: [.documentTidyHTML])
+        else { return (nil, nil) }
+        func pick(_ fields: [ScraperDefinition.Field]?) -> URL? {
+            for field in fields ?? [] {
+                if let value = first(spec: field, in: document), !value.isEmpty {
+                    return URL(string: Self.absolute(value, base: url))
+                }
+            }
+            return nil
+        }
+        return (pick(spec.front), pick(spec.back))
     }
 
     // MARK: - Shared pieces
@@ -670,6 +724,21 @@ extension ScraperEngine {
         // refused rather than stored as a performer with no name.
         assert(shared.parsePerson(html: "<html><body>Just a moment…</body></html>",
                                   url: pageURL, definition: definition) == nil)
+
+        // A saved page names no host in a URL, but its markup is full of its
+        // own hostname — the definition with the most host mentions wins,
+        // and a page mentioning nobody matches nobody.
+        let other = try? JSONDecoder().decode(ScraperDefinition.self, from: Data("""
+        { "name": "Other", "hosts": ["elsewhere.test"] }
+        """.utf8))
+        let sniffed = Self.definition(
+            forSavedPage: "<a href='https://www.example.test/x'>1</a>"
+                + "<img src='https://cdn.example.test/y.jpg'> elsewhere.test",
+            among: [other!, definition])
+        assert(sniffed?.name == "TestSite", sniffed?.name ?? "nil")
+        assert(Self.definition(forSavedPage: "<html>nothing familiar</html>",
+                               among: [other!, definition]) == nil,
+               "a page mentioning no known host must match nobody")
     }
 }
 #endif

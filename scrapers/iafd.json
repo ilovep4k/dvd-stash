@@ -1,5 +1,6 @@
 {
   "name": "IAFD",
+  "priority": 30,
   "hosts": ["iafd.com"],
   "landingURL": "https://www.iafd.com/",
   "searchURL": "https://www.iafd.com/results.asp?searchtype=comprehensive&searchstring={query}",

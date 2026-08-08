@@ -78,7 +78,10 @@ enum StashScraperImport {
             searchURL: searchURL(top),
             landingURL: nil,
             movie: movieSpec(spec, variables: variables),
-            priority: nil)
+            // Not a Stash key, but Stash ignores keys it doesn't know — so a
+            // vendored community file can claim its place in the merge order
+            // without stopping being a valid Stash file.
+            priority: top["priority"]?.string.flatMap(Int.init))
         // A driver that has to click through an age gate maps onto the one
         // thing we already do for that: load a page first so the session
         // carries its cookie.

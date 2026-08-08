@@ -1,4 +1,7 @@
 name: AdultEmpire
+# Not a Stash key (Stash ignores it): merge order for this app — the richest
+# description of the DISC leads the release facts.
+priority: 10
 
 sceneByURL:
   - action: scrapeXPath

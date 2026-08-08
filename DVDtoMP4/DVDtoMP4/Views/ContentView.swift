@@ -20,6 +20,11 @@ struct ContentView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var floatingLibrary = false
     @State private var jobPendingRemoval: ConversionJob?
+    /// One welcome, ever: shown on the first unlock with zero metadata
+    /// plugins installed, never again once dismissed. Settings and the Find
+    /// Metadata empty state are the permanent paths.
+    @AppStorage("pluginWelcomeShown") private var pluginWelcomeShown = false
+    @State private var showPluginWelcome = false
     /// Same UserDefaults key every image view reads, so toggling here redraws
     /// all of them without a notification of its own.
     @AppStorage("blurCovers") private var blurCovers = false
@@ -177,6 +182,14 @@ struct ContentView: View {
         // to bring the picker back.
         .sheet(isPresented: $vm.showDVDPicker) {
             DVDPickerView()
+        }
+        .sheet(isPresented: $showPluginWelcome, onDismiss: { pluginWelcomeShown = true }) {
+            PluginWelcomeSheet()
+        }
+        .onAppear {
+            if !pluginWelcomeShown && ScraperEngine.shared.definitions().isEmpty {
+                showPluginWelcome = true
+            }
         }
         // The Scene Ripper gets the whole window: chapter chips, the frame
         // scrubber and the IAFD breakdown card all need real width.

@@ -2314,8 +2314,21 @@ final class ConversionViewModel {
             // metadata.md meant a folder that had one (from an IAFD-only or
             // hand-written import) never got its covers. The scraper still
             // never overwrites metadata.md and leaves good art alone.
-            let needsMetadata = plan.runs(
+            // Zero plugins installed degrades, never blocks: tidy, scan and
+            // layout all proceed, the metadata step is skipped with a reason
+            // that lands in Needs Attention — the same shape as a challenged
+            // browser session. Nothing about a batch should die because the
+            // network half has nothing to run with.
+            let pluginsInstalled = !MetadataSite.all.isEmpty
+            let wantsMetadataStep = plan.runs(
                 .metadata, auto: current.metadataMD == nil || current.coverFront == nil)
+            let needsMetadata = wantsMetadataStep && pluginsInstalled
+            if wantsMetadataStep && !pluginsInstalled {
+                log("Metadata skipped for \(project.title) — no plugins installed",
+                    level: .warning)
+                metadataIssues[folder] = "Metadata skipped — no plugins installed. "
+                    + "Install one in Settings › Metadata Plugins."
+            }
             var marketplaceReason: String?
             var creditsReason: String?
             if (needsScan || needsMetadata), !stopped() {
@@ -2359,7 +2372,7 @@ final class ConversionViewModel {
             // breakdown, so this whole step — AdultEmpire and IAFD both — was
             // skipped on projects that had never been near IAFD.
             if stopped() { return }
-            let wantsMetadata = plan.runs(.metadata, auto: current.metadataMD == nil
+            let wantsMetadata = pluginsInstalled && plan.runs(.metadata, auto: current.metadataMD == nil
                 || ProjectMetadataService.read(projectFolder: folder)?.hasUsableBreakdown != true)
             if wantsMetadata {
                 beginStep(.metadata, "Searching the metadata sources…", for: folder, expected: 60)

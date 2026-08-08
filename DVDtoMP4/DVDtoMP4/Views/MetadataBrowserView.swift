@@ -203,6 +203,22 @@ struct MetadataBrowserView: View {
             // these three map to a scraper flag. The two lists disagreed, so a
             // definition with a searchURL got a button, browsed fine, and left
             // "Use This Page" disabled forever.
+            if MetadataSite.all.isEmpty {
+                // The safety net under every other empty state: the product
+                // ships with no scrapers, and this is the button the user
+                // actually pressed — so the fix lives right here, not three
+                // panes away in Settings.
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("No metadata plugins installed", systemImage: "puzzlepiece.extension")
+                        .font(.headline)
+                    Text("Metadata comes from scraper plugins, and none are installed. "
+                         + "Point at your plugins repo and install the sources you want.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    PluginManagerView(compact: true)
+                }
+                .frame(maxWidth: 420)
+            }
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(MetadataSite.all, id: \.self) { site in
                     serviceButton(

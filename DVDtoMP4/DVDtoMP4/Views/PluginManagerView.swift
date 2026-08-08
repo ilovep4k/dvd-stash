@@ -143,3 +143,33 @@ struct PluginManagerView: View {
         }
     }
 }
+
+/// The first-run welcome: one skippable sheet, shown once, whose whole job
+/// is to say where metadata comes from and let the user install it now.
+struct PluginWelcomeSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Welcome to DVD Stash")
+                .font(.title2.bold())
+            Text("Titles, casts, scene breakdowns and cover art come from metadata "
+                 + "plugins — small data files that teach the app to read a site. "
+                 + "The app ships with none installed. Point it at a plugins repo and "
+                 + "pick the sources you want; everything else works without them, "
+                 + "and you can come back any time in Settings › Metadata Plugins.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            PluginManagerView(compact: true)
+            HStack {
+                Spacer()
+                Button("Skip for Now") { dismiss() }
+                Button("Done") { dismiss() }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(24)
+        .frame(width: 560)
+    }
+}

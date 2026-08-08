@@ -205,7 +205,7 @@ extension ConversionViewModel {
             let others = organizeStep.count - 1
             return step.title + (others > 0 ? " — and \(others) more project\(others == 1 ? "" : "s")" : "")
         }
-        if sceneRenameBusy { return "Matching scenes to IAFD" }
+        if sceneRenameBusy { return "Matching scenes to the breakdown" }
         if !contactSheetProgress.isEmpty { return "Building contact sheets" }
         if let job = activeJob {
             return "\(job.displayName) — \(job.currentStage.displayName)"

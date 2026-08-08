@@ -438,7 +438,7 @@ final class PerformerStore: @unchecked Sendable {
     /// Remember the IAFD links a movie page carried. Batched for the same
     /// reason `noteGenders` is: a cast line is 25 names and this runs during a
     /// metadata parse, so per-name persistence meant 25 writes mid-render.
-    func noteIAFDLinks(_ pairs: [(name: String, url: String)]) {
+    func notePersonLinks(_ pairs: [(name: String, url: String)]) {
         guard !pairs.isEmpty else { return }
         queue.sync {
             var changed = false

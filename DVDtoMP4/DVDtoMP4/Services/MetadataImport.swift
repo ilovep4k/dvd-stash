@@ -128,7 +128,7 @@ enum MetadataImport {
             let current = (try? String(contentsOf: ProjectLayout.metadataMarkdown(of: projectFolder),
                                        encoding: .utf8)) ?? ""
             if ProjectMetadataService.creditsSectionRange(in: current) == nil {
-                _ = try? ProjectMetadataService.saveIAFD(credits.meta,
+                _ = try? ProjectMetadataService.saveCredits(credits.meta,
                                                          sourceURL: options.sourceURL ?? credits.url.absoluteString,
                                                          projectFolder: projectFolder)
                 messages.append("Credits: imported \(credits.meta.scenes.count) scene(s)")

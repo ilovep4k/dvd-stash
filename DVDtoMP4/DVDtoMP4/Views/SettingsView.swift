@@ -281,14 +281,14 @@ struct SettingsView: View {
     @ViewBuilder
     private var metadataPage: some View {
         Section("Metadata Plugins") {
-            Toggle("Fetch IAFD through a persistent browser session",
-                   isOn: Bindable(settings).iafdBrowserFetch)
+            Toggle("Fetch metadata through a persistent browser session",
+                   isOn: Bindable(settings).browserFetch)
                 .help("Keeps one hidden browser alive with stored cookies so lookups don't look like a bot — avoids Cloudflare 403s")
             ScraperSessionRow()
             // Site quirks worth writing down, because each one cost a
             // failed lookup to find and looks like a bug until you know.
             VStack(alignment: .leading, spacing: 3) {
-                Text("What the app knows about IAFD's search")
+                Text("What the app knows about the credits search")
                     .font(.caption.weight(.medium))
                 Text("• Commas are removed from the search, not escaped — "
                      + "\"Games, Gags, and Giggles\" returns nothing; without them it finds the film.")
@@ -668,7 +668,7 @@ private struct ScraperSessionRow: View {
                 Task {
                     state = await BrowserSession.shared.checkReadiness(force: true)
                     checking = false
-                    viewModel.log("IAFD session: \(state == .ready ? "working" : "needs a person")")
+                    viewModel.log("Browser session: \(state == .ready ? "working" : "needs a person")")
                 }
             }
             .controlSize(.small)

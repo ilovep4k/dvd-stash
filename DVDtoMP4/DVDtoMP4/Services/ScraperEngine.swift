@@ -422,7 +422,7 @@ final class ScraperEngine {
         // Keep the person links library-wide, here rather than at each
         // caller — this is the only code that ever sees them; metadata.md's
         // hidden cast line carries names and gender, not URLs.
-        PerformerStore.shared.noteIAFDLinks(
+        PerformerStore.shared.notePersonLinks(
             settled.compactMap { p in p.iafd.map { (p.name, $0) } })
         return MovieMetadata(title: title, year: year ?? 0, studio: studio, scenes: scenes,
                             allPerformers: settled, sourceURL: url.absoluteString, fields: extras,

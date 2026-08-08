@@ -13,8 +13,8 @@ import SwiftUI
 struct ChapterSelectorView: View {
     @Environment(ConversionViewModel.self) private var viewModel
     @Bindable var session: ChapterRipSession
-    @State private var fetchingIAFD = false
-    @State private var iafdFetchAttempted = false
+    @State private var fetchingCredits = false
+    @State private var creditsFetchAttempted = false
     /// Why auto-detect did nothing — silence read as a broken button.
     @State private var detectNote: String?
     /// The scene-breakdown reference card, now a popover rather than two
@@ -77,7 +77,7 @@ struct ChapterSelectorView: View {
         // through the view model, and it also catches the case where the user
         // imported and then closed with the button rather than the toast.
         .onChange(of: viewModel.activeMetadataBrowser == nil) { _, closed in
-            if closed { session.reloadIAFDScenes() }
+            if closed { session.reloadCreditsScenes() }
         }
         .sheet(isPresented: Binding(
             get: { session.slideshowState == .ready },
@@ -124,9 +124,9 @@ struct ChapterSelectorView: View {
                 }
                 featureChecklist
                 storeScenesRow
-                if let urlString = session.iafdURL, let url = URL(string: urlString) {
+                if let urlString = session.creditsURL, let url = URL(string: urlString) {
                     Link(destination: url) {
-                        Label("IAFD page", systemImage: "link")
+                        Label("Credits page", systemImage: "link")
                             .font(.system(size: 12))
                     }
                     .help(urlString)
@@ -136,7 +136,7 @@ struct ChapterSelectorView: View {
             // The breakdown is a reference card, not part of the work — it
             // used to take a column of the header AND repeat itself under the
             // rows. One button, opened when wanted.
-            if !session.iafdScenes.isEmpty {
+            if !session.creditsScenes.isEmpty {
                 Button {
                     showBreakdown.toggle()
                 } label: {
@@ -145,7 +145,7 @@ struct ChapterSelectorView: View {
                 .popover(isPresented: $showBreakdown, arrowEdge: .bottom) {
                     breakdownTable
                 }
-                .help("The IAFD scene breakdown for this title — who is in which scene")
+                .help("The scene breakdown for this title — who is in which scene")
             }
             Button {
                 viewModel.activeChapterSession = nil
@@ -172,7 +172,7 @@ struct ChapterSelectorView: View {
     /// is the part the box actually knows.
     @ViewBuilder
     private var featureChecklist: some View {
-        let raw = SourceSections.record(named: "AdultEmpire", in: sources)?.fields["Features"]
+        let raw = sources.first(where: { $0.fields["Features"] != nil })?.fields["Features"]
             ?? SourceSections.record(named: "Empire", in: sources)?.fields["Features"]
         let expected = DiscFeature.read(DiscFeature.split(raw ?? "")).expected
         if !expected.isEmpty {
@@ -544,21 +544,21 @@ struct ChapterSelectorView: View {
             // Photos now opens a player you snapshot by hand, which always
             // works because a person is deciding what a photo is.
             Spacer()
-            if session.iafdScenes.isEmpty {
-                if fetchingIAFD {
+            if session.creditsScenes.isEmpty {
+                if fetchingCredits {
                     ProgressView()
                         .controlSize(.small)
-                } else if iafdFetchAttempted {
+                } else if creditsFetchAttempted {
                     Text("No exact match")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Button {
-                    fetchIAFDScenes()
+                    fetchCreditsScenes()
                 } label: {
                     Label("Find Metadata", systemImage: "magnifyingglass")
                 }
-                .disabled(fetchingIAFD)
+                .disabled(fetchingCredits)
                 .help("Browse for this title's page and import its scene breakdown into the picker (also saved to metadata.md)")
             }
         }
@@ -573,18 +573,18 @@ struct ChapterSelectorView: View {
     /// URLSession search, the exact path Cloudflare now 403s. The browser
     /// carries the persistent session that actually works, so a miss lands
     /// somewhere useful instead of on an empty result list.
-    private func fetchIAFDScenes() {
-        if iafdFetchAttempted {
+    private func fetchCreditsScenes() {
+        if creditsFetchAttempted {
             viewModel.activeMetadataBrowser = session.project
             return
         }
-        fetchingIAFD = true
+        fetchingCredits = true
         Task {
-            await viewModel.autoFetchIAFD(for: session.project)
-            session.reloadIAFDScenes()
-            fetchingIAFD = false
-            iafdFetchAttempted = true
-            if session.iafdScenes.isEmpty {
+            await viewModel.autoFetchCredits(for: session.project)
+            session.reloadCreditsScenes()
+            fetchingCredits = false
+            creditsFetchAttempted = true
+            if session.creditsScenes.isEmpty {
                 viewModel.activeMetadataBrowser = session.project
             }
         }
@@ -703,7 +703,7 @@ struct ChapterSelectorView: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(session.iafdScenes, id: \.number) { scene in
+                    ForEach(session.creditsScenes, id: \.number) { scene in
                         HStack(spacing: 8) {
                             Text("Scene \(scene.number)")
                                 .font(.caption.weight(.medium))
@@ -794,7 +794,7 @@ struct ChapterSelectorView: View {
                 set: { session.setPerformer($0, forStart: start, slot: slot, current: group.performers) }
             ))
             .textFieldStyle(.plain)
-            if !session.iafdScenes.isEmpty || !session.iafdPerformers.isEmpty || !session.defaultPerformer.isEmpty {
+            if !session.creditsScenes.isEmpty || !session.creditsPerformers.isEmpty || !session.defaultPerformer.isEmpty {
                 Menu {
                     performerMenuItems(start: start, slot: slot, current: group.performers)
                 } label: {
@@ -816,18 +816,18 @@ struct ChapterSelectorView: View {
 
     @ViewBuilder
     private func performerMenuItems(start: Int, slot: Int, current: [String]) -> some View {
-        if !session.iafdScenes.isEmpty {
+        if !session.creditsScenes.isEmpty {
             Section("Scene Breakdown") {
-                ForEach(session.iafdScenes, id: \.number) { scene in
+                ForEach(session.creditsScenes, id: \.number) { scene in
                     Button("Scene \(scene.number) — \(scene.femalePerformer)") {
                         session.setPerformer(scene.femalePerformer, forStart: start, slot: slot, current: current)
                     }
                 }
             }
         }
-        if !session.iafdPerformers.isEmpty {
+        if !session.creditsPerformers.isEmpty {
             Section("All Performers") {
-                let cast = session.iafdPerformers.filter(\.female) + session.iafdPerformers.filter { !$0.female }
+                let cast = session.creditsPerformers.filter(\.female) + session.creditsPerformers.filter { !$0.female }
                 ForEach(cast, id: \.name) { person in
                     Button(person.female ? person.name : "\(person.name)  ♂") {
                         session.setPerformer(person.name, forStart: start, slot: slot, current: current)

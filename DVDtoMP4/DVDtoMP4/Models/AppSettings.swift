@@ -249,9 +249,9 @@ final class AppSettings {
     /// Route IAFD page fetches through the persistent hidden browser session
     /// (real fingerprint + stored Cloudflare cookies). Off = legacy direct
     /// URLSession requests, which Cloudflare now tends to 403.
-    var iafdBrowserFetch: Bool {
-        get { UserDefaults.standard.object(forKey: "iafdBrowserFetch") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "iafdBrowserFetch") }
+    var browserFetch: Bool {
+        get { UserDefaults.standard.object(forKey: "browserFetch") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "browserFetch") }
     }
 
     var cleanupTempFiles: Bool {

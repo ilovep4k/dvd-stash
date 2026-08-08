@@ -1,6 +1,6 @@
 import WebKit
 
-// The Cloudflare-friendly IAFD transport: one hidden WKWebView, created on
+// The challenge-friendly metadata transport: one hidden WKWebView, created on
 // the first metadata lookup and kept for the app's life. A real browser
 // presents a real TLS + JS fingerprint, runs Cloudflare's automatic check,
 // and the DEFAULT website data store persists its cookies (cf_clearance)
@@ -135,8 +135,8 @@ final class BrowserSession: NSObject, WKNavigationDelegate {
         // different failure and gets the page we did get.
         if lastSeen.isEmpty {
             consecutiveDeadLoads += 1
-            let reason = "Cloudflare wants a human check — open Find Metadata, "
-                + "load any iafd.com page once, then retry"
+            let reason = "The site wants a human check — open Find Metadata, "
+                + "load any of its pages once, then retry"
             readiness = .challenged(reason)
             throw MetadataFetchError.fetchFailed(reason)
         }
@@ -154,8 +154,13 @@ final class BrowserSession: NSObject, WKNavigationDelegate {
            let last = lastGoodFetch, Date().timeIntervalSince(last) < 3600 {
             return readiness
         }
-        guard let url = URL(string: "https://www.iafd.com/") else { return readiness }
-        _ = try? await fetchHTML(from: url) { $0.contains("iafd") || $0.contains("IAFD") }
+        // The probe target is the credits definition's own front door —
+        // asking a site the user never installed would answer a question
+        // nobody asked.
+        guard let landing = ScraperEngine.shared.creditsDefinition
+            .flatMap({ $0.landingURL ?? $0.search?.url.replacingOccurrences(of: "{query}", with: "") }),
+              let url = URL(string: landing) else { return readiness }
+        _ = try? await fetchHTML(from: url) { !Self.looksLikeChallenge($0) && $0.count > 2000 }
         return readiness
     }
 
@@ -178,11 +183,14 @@ final class BrowserSession: NSObject, WKNavigationDelegate {
         return view
     }
 
-    /// Copy the browser's IAFD cookies into the shared jar so plain
-    /// URLSession requests (headshot images) ride the same session.
+    /// Copy the browser's cookies for every installed definition's hosts
+    /// into the shared jar so plain URLSession requests (headshot images)
+    /// ride the same session.
     private func syncCookiesToShared() async {
         guard let store = webView?.configuration.websiteDataStore.httpCookieStore else { return }
-        for cookie in await store.allCookies() where cookie.domain.contains("iafd.com") {
+        let hosts = ScraperEngine.shared.definitions().flatMap(\.hosts)
+        for cookie in await store.allCookies()
+        where hosts.contains(where: { cookie.domain.contains($0) }) {
             HTTPCookieStorage.shared.setCookie(cookie)
         }
     }

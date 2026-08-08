@@ -29,9 +29,9 @@ struct SceneMarkerEditorView: View {
     // every single time, so marking scenes always began with dismissing a modal
     // — and saved project metadata already auto-loads on open, so the sheet is
     // only ever needed when the automatic load found nothing.
-    @State private var showIAFDSheet = false
+    @State private var showCreditsSheet = false
     @State private var metadataSaveMessage: String?
-    @State private var iafdURLString = ""
+    @State private var creditsURLString = ""
     @State private var searchQuery = ""
     @State private var searchResults: [ScraperSearchResult] = []
     @State private var isSearching = false
@@ -151,8 +151,8 @@ struct SceneMarkerEditorView: View {
 
                 Divider().frame(height: 20)
 
-                Button("IAFD Lookup") {
-                    showIAFDSheet = true
+                Button("Credits Lookup") {
+                    showCreditsSheet = true
                 }
 
                 // Split button — the main action
@@ -192,8 +192,8 @@ struct SceneMarkerEditorView: View {
             probeVideoMetadata()
             if searchQuery.isEmpty { searchQuery = defaultSearchQuery() }
         }
-        .sheet(isPresented: $showIAFDSheet) {
-            iafdSheet
+        .sheet(isPresented: $showCreditsSheet) {
+            creditsSheet
         }
     }
 
@@ -293,12 +293,12 @@ struct SceneMarkerEditorView: View {
     /// Opt-in sheet for looking a title up on a metadata source. The page is
     /// parsed by the installed scraper definition — title, year and the
     /// per-scene performers — with no model call involved.
-    private var iafdSheet: some View {
+    private var creditsSheet: some View {
         VStack(spacing: 16) {
-            Text("IAFD Lookup")
+            Text("Credits Lookup")
                 .font(.headline)
 
-            Text("Search IAFD by title or paste a movie URL to auto-populate scene info and performer names.\nThis is optional — you can skip and name scenes manually.")
+            Text("Search the credits site by title or paste a movie URL to auto-populate scene info and performer names.\nThis is optional — you can skip and name scenes manually.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -316,7 +316,7 @@ struct SceneMarkerEditorView: View {
             .frame(width: 450)
 
             if isSearching {
-                ProgressView("Searching IAFD...")
+                ProgressView("Searching…")
             }
 
             if let searchError {
@@ -329,8 +329,8 @@ struct SceneMarkerEditorView: View {
             if !searchResults.isEmpty {
                 List(searchResults) { result in
                     Button {
-                        iafdURLString = result.url
-                        fetchIAFD()
+                        creditsURLString = result.url
+                        fetchCredits()
                     } label: {
                         HStack {
                             Text(result.title)
@@ -352,7 +352,7 @@ struct SceneMarkerEditorView: View {
 
             Divider().frame(width: 450)
 
-            TextField("https://www.iafd.com/title.rme/...", text: $iafdURLString)
+            TextField("Paste the movie page URL…", text: $creditsURLString)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 450)
 
@@ -391,15 +391,15 @@ struct SceneMarkerEditorView: View {
 
             HStack(spacing: 12) {
                 Button("Skip") {
-                    showIAFDSheet = false
+                    showCreditsSheet = false
                 }
                 .keyboardShortcut(.cancelAction)
 
                 Button("Fetch") {
-                    fetchIAFD()
+                    fetchCredits()
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(iafdURLString.isEmpty || session.isLoadingMetadata)
+                .disabled(creditsURLString.isEmpty || session.isLoadingMetadata)
                 .keyboardShortcut(.defaultAction)
 
                 if session.metadata != nil {
@@ -410,7 +410,7 @@ struct SceneMarkerEditorView: View {
                     .help("Write metadata.md into the project folder so this lookup persists")
 
                     Button("Done") {
-                        showIAFDSheet = false
+                        showCreditsSheet = false
                     }
                     .buttonStyle(.bordered)
                 }
@@ -430,9 +430,9 @@ struct SceneMarkerEditorView: View {
         guard let meta = session.metadata else { return }
         let folder = ProjectMetadataService.projectFolder(forVideo: session.videoURL)
         do {
-            let file = try ProjectMetadataService.saveIAFD(
+            let file = try ProjectMetadataService.saveCredits(
                 meta,
-                sourceURL: iafdURLString.isEmpty ? nil : iafdURLString,
+                sourceURL: creditsURLString.isEmpty ? nil : creditsURLString,
                 projectFolder: folder
             )
             metadataSaveMessage = "Saved \(file.lastPathComponent) in \(folder.lastPathComponent)"
@@ -563,8 +563,8 @@ struct SceneMarkerEditorView: View {
         }
     }
 
-    private func fetchIAFD() {
-        guard let url = URL(string: iafdURLString) else {
+    private func fetchCredits() {
+        guard let url = URL(string: creditsURLString) else {
             session.metadataError = "Invalid URL"
             return
         }

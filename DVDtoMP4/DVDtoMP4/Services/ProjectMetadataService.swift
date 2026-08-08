@@ -8,12 +8,12 @@ import Foundation
 final class ProjectMetadataService {
 
     enum MetadataError: LocalizedError {
-        case alreadyHasIAFD(URL)
+        case alreadyHasCredits(URL)
         case noCreditsSection(URL)
 
         var errorDescription: String? {
             switch self {
-            case .alreadyHasIAFD(let url):
+            case .alreadyHasCredits(let url):
                 "\(url.lastPathComponent) already has an IAFD section — left untouched"
             case .noCreditsSection(let url):
                 "\(url.lastPathComponent) has no credits section to edit — run a lookup first"
@@ -162,7 +162,7 @@ final class ProjectMetadataService {
         // the hidden gendered all-performers line existed.
         var visibleCast: [String] = []
         var inCast = false
-        var inIAFD = false
+        var inCredits = false
         // Attributed to sites after the whole file is read: a section's title
         // line comes before its Source URL, so the site isn't known yet.
         var creditsTitle: String?
@@ -180,7 +180,7 @@ final class ProjectMetadataService {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("## ") {
                 inCast = line.lowercased() == "## cast"
-                inIAFD = Self.isCreditsHeading(line)
+                inCredits = Self.isCreditsHeading(line)
                 inSourcesSection = line.lowercased() == "## sources"
                 inAdultEmpire = false
                 inAdultEmpireScenes = false
@@ -189,14 +189,14 @@ final class ProjectMetadataService {
                 // Under ## Sources, look for ### AdultEmpire subsection.
                 inAdultEmpire = line.lowercased() == "### adultempire"
                 inAdultEmpireScenes = false
-            } else if inIAFD, line.hasPrefix("- Title: ") {
+            } else if inCredits, line.hasPrefix("- Title: ") {
                 // The source's own name for the movie — the "# Title" heading
                 // is only ever the folder name. Attributed to a site below,
                 // once the section's Source URL has been read.
                 creditsTitle = String(line.dropFirst("- Title: ".count))
-            } else if inIAFD, line.hasPrefix("- Source Site: ") {
+            } else if inCredits, line.hasPrefix("- Source Site: ") {
                 creditsSite = String(line.dropFirst("- Source Site: ".count))
-            } else if !inIAFD, let label = Self.sourceTitleLabels.first(where: { line.hasPrefix("- \($0): ") }) {
+            } else if !inCredits, let label = Self.sourceTitleLabels.first(where: { line.hasPrefix("- \($0): ") }) {
                 // The store/index listing title, outside the credits section.
                 releaseTitle = String(line.dropFirst("- \(label): ".count))
             } else if inCast, line.hasPrefix("- ") {
@@ -220,8 +220,8 @@ final class ProjectMetadataService {
                 let url = String(line.dropFirst("- Source: ".count))
                 let site = URL(string: url)
                     .flatMap { ScraperEngine.shared.definition(for: $0)?.name }
-                sourceLinks.append((site: site, url: url, inCredits: inIAFD))
-                if inIAFD { sourceURL = url }
+                sourceLinks.append((site: site, url: url, inCredits: inCredits))
+                if inCredits { sourceURL = url }
             } else if line.hasPrefix("<!-- all-performers: ") {
                 let body = line.dropFirst("<!-- all-performers: ".count)
                     .replacingOccurrences(of: " -->", with: "")
@@ -233,7 +233,7 @@ final class ProjectMetadataService {
                 }
             } else if line == "- Scenes:" {
                 // Track which section we're in when we encounter "- Scenes:"
-                if inIAFD {
+                if inCredits {
                     inScenes = true
                 } else if inAdultEmpire {
                     inAdultEmpireScenes = true
@@ -385,9 +385,9 @@ final class ProjectMetadataService {
                     }
                 }
                 // Add AE scenes that IAFD doesn't have (measured: AE has 5, IAFD has 4).
-                let iafdNumbers = Set(scenes.map { $0.number })
+                let creditsNumbers = Set(scenes.map { $0.number })
                 for (aeNum, aeData) in adultEmpireScenes.sorted(by: { $0.key < $1.key }) {
-                    if !iafdNumbers.contains(aeNum) {
+                    if !creditsNumbers.contains(aeNum) {
                         let femalePerformer = aeData.performers.first ?? ""
                         scenes.append(SceneCredit(
                             number: aeNum,
@@ -733,7 +733,7 @@ final class ProjectMetadataService {
 
     /// Replace the credits section's scene list with what a person decided.
     ///
-    /// `saveIAFD` deliberately refuses to overwrite a section that already has
+    /// `saveCredits` deliberately refuses to overwrite a section that already has
     /// scenes — a re-import must not quietly discard a landed lookup. This is
     /// the opposite case and needs its own door: somebody looked at the
     /// breakdown, saw a scene the source got wrong, and said so. History is
@@ -802,7 +802,7 @@ final class ProjectMetadataService {
         return text
     }
 
-    static func saveIAFD(_ meta: MovieMetadata, sourceURL: String?, projectFolder: URL) throws -> URL {
+    static func saveCredits(_ meta: MovieMetadata, sourceURL: String?, projectFolder: URL) throws -> URL {
         snapshotHistory(projectFolder: projectFolder)
         let file = ProjectLayout.metadataMarkdown(of: projectFolder)
 
@@ -871,7 +871,7 @@ final class ProjectMetadataService {
                 // scene-less one is a failed import (transient bad fetch,
                 // unparsed page variant): replace it instead of dead-ending
                 // every retry forever. History was snapshotted above.
-                guard !section.contains("- Scenes:") else { throw MetadataError.alreadyHasIAFD(file) }
+                guard !section.contains("- Scenes:") else { throw MetadataError.alreadyHasCredits(file) }
                 existing.removeSubrange(sectionStart.lowerBound..<sectionEnd)
                 while existing.hasSuffix("\n\n") { existing.removeLast() }
             }
@@ -1140,7 +1140,7 @@ final class ProjectMetadataService {
         // The other half of that rule, which nothing pinned: AE is the
         // fallback, so a scene IAFD lists but credits NOBODY on takes AE's
         // cast. "IAFD wins" must not turn into "an empty IAFD row wins".
-        let iafdBlank = """
+        let creditsBlank = """
         # Test Title
 
         ## Credits
@@ -1154,7 +1154,7 @@ final class ProjectMetadataService {
         - Scenes:
           - Scene 1: Scene One — Lead Actress, Supporting Actor (10 min) [starts<=60s]
         """
-        if let blank = parse(text: iafdBlank)?.scenes.first {
+        if let blank = parse(text: creditsBlank)?.scenes.first {
             assert(blank.performers?.contains("Lead Actress") == true,
                    "AdultEmpire fills a scene IAFD credited nobody on: \(blank.performers ?? [])")
         } else {
@@ -1162,7 +1162,7 @@ final class ProjectMetadataService {
         }
 
         // Only IAFD: no enrichment, backward compat.
-        let onlyIAFD = """
+        let onlyCredits = """
         # Test Title
         ## Credits
         - Title: Test Title
@@ -1171,12 +1171,12 @@ final class ProjectMetadataService {
           - Scene 1: Lead Actress
         - Source: https://www.iafd.com/title.rme/id=abc
         """
-        guard let metaIAFD = parse(text: onlyIAFD) else {
+        guard let metaCredits = parse(text: onlyCredits) else {
             assertionFailure("IAFD-only metadata.md no longer parses")
             return
         }
-        assert(metaIAFD.scenes.count == 1, "IAFD only: expected 1 scene, got \(metaIAFD.scenes.count)")
-        assert(metaIAFD.scenes[0].title == nil, "IAFD only: scene should have no title")
+        assert(metaCredits.scenes.count == 1, "IAFD only: expected 1 scene, got \(metaCredits.scenes.count)")
+        assert(metaCredits.scenes[0].title == nil, "IAFD only: scene should have no title")
 
         // Only AE (measured: Night Shift 34 case): becomes the breakdown.
         let onlyAE = """

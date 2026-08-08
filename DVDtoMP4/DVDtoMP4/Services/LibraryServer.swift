@@ -436,7 +436,7 @@ final class LibraryServer {
             }
             Task {
                 do {
-                    try await viewModel?.importIAFD(fromMovieURL: url, for: project)
+                    try await viewModel?.importCredits(fromMovieURL: url, for: project)
                     json("200 OK", ["ok": true])
                 } catch {
                     json("502 Bad Gateway", ["error": error.localizedDescription])
@@ -1130,8 +1130,8 @@ final class LibraryServer {
             if performer.headshot != nil {
                 entry["hasHeadshot"] = true
             }
-            if let iafdURL = performer.iafd {
-                entry["iafdLink"] = iafdURL
+            if let creditsURL = performer.iafd {
+                entry["iafdLink"] = creditsURL
             }
             return entry
         }
@@ -1805,7 +1805,7 @@ final class LibraryServer {
                     place-items:center; font-size:18px; }
   .performer-name { font-size:12.5px; }
   .performer-films { font-size:10.5px; color:var(--dim); }
-  /* The IAFD page, as a TAP. It was on right-click, mirroring the Mac's
+  /* The performer's own page, as a TAP. It was on right-click, mirroring the Mac's
      context menu — which on the device this page exists for is no gesture at
      all, so the link was unreachable exactly where it shipped. */
   .performer-iafd { flex:none; margin-left:auto; padding:4px 7px; border-radius:6px;
@@ -2267,7 +2267,7 @@ function renderDetail() {
              + '<div class="rsub">' + esc(p.metadataIssue) + '</div></div>';
   } else if (p.noBreakdown) {
     banners += '<div class="banner"><b>No scene breakdown</b>'
-             + '<div class="rsub">Rip names come from it. Find Metadata, then IAFD.</div></div>';
+             + '<div class="rsub">Rip names come from it. Run Find Metadata.</div></div>';
   }
 
   const sourceBox = '<div class="box"><div class="boxhead">Source</div>'
@@ -2982,7 +2982,7 @@ async function loadPerformers() {
 function renderPerformers() {
   const frag = document.createDocumentFragment();
   for (const p of performers) {
-    // A div, not a button, because the IAFD link is a button INSIDE it and
+    // A div, not a button, because the person-page link is a button INSIDE it and
     // nesting buttons is invalid — the browser un-nests them and the row
     // stops working.
     const row = document.createElement('div');
@@ -2994,7 +2994,7 @@ function renderPerformers() {
       + '<div style="min-width:0"><div class="performer-name">' + esc(p.name) + '</div>'
       + '<div class="performer-films">' + p.films
       + (p.films === 1 ? ' film' : ' films') + '</div></div>'
-      + (p.iafdLink ? '<button class="performer-iafd" title="View on IAFD">&#8599;</button>' : '');
+      + (p.iafdLink ? '<button class="performer-iafd" title="View person page">&#8599;</button>' : '');
     row.onclick = () => filterBy(p.name);
     const link = row.querySelector('.performer-iafd');
     if (link) {

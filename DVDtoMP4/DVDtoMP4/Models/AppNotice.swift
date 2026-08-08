@@ -58,7 +58,7 @@ enum NoticeKind: String, CaseIterable {
     /// What to do about it, in one line.
     var advice: String {
         switch self {
-        case .noBreakdown: "Rip names come from it — Find Metadata › IAFD"
+        case .noBreakdown: "Rip names come from it — run Find Metadata"
         case .needsMP4: "Masters are waiting on the encoder"
         case .notScanned: "Scan Disc reads its titles and chapters"
         case .noMetadata: "Find Metadata"

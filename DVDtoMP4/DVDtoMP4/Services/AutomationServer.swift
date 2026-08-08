@@ -371,7 +371,7 @@ final class AutomationServer: @unchecked Sendable {
         // headlessly against real pages.
         // The real IAFD search, through the real transport — the only way to
         // tell a parser fix from a hopeful one.
-        case ("POST", "/iafd-search"):
+        case ("POST", "/credits-search"), ("POST", "/iafd-search"):
             guard let title = args["title"] as? String else {
                 return ("400 Bad Request", ["error": "title required"])
             }
@@ -387,16 +387,16 @@ final class AutomationServer: @unchecked Sendable {
                 return ("200 OK", ["query": title, "error": error.localizedDescription])
             }
 
-        case ("POST", "/iafd-import"):
+        case ("POST", "/credits-import"), ("POST", "/iafd-import"):
             guard let project = await findProject(vm, args),
                   let urlString = args["url"] as? String else {
                 return ("400 Bad Request", ["error": "project + url required"])
             }
             do {
-                try await vm.importIAFD(fromMovieURL: urlString, for: project)
+                try await vm.importCredits(fromMovieURL: urlString, for: project)
                 return ("200 OK", ["ok": true, "project": project.title])
             } catch {
-                // alreadyHasIAFD and friends are useful answers, not crashes.
+                // alreadyHasCredits and friends are useful answers, not crashes.
                 return ("200 OK", ["ok": false, "project": project.title,
                                    "error": error.localizedDescription])
             }

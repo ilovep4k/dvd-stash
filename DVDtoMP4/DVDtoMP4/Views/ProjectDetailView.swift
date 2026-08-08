@@ -465,12 +465,12 @@ struct ProjectDetailView: View {
                             Button {
                                 viewModel.planSceneRenames(for: project)
                             } label: {
-                                Label(viewModel.sceneRenameBusy ? "Matching…" : "Rename from IAFD",
+                                Label(viewModel.sceneRenameBusy ? "Matching…" : "Rename from Breakdown",
                                       systemImage: "textformat.abc")
                             }
                             .controlSize(.small)
                             .disabled(viewModel.sceneRenameBusy)
-                            .help("Match each file's \"Scene N\" to the IAFD breakdown and rename it to the library convention")
+                            .help("Match each file's \"Scene N\" to the scene breakdown and rename it to the library convention")
                         }
                     }
                     FileTreeView(directory: dir)
@@ -1221,7 +1221,7 @@ struct ProjectDetailView: View {
                 .popover(isPresented: $showBreakdown, arrowEdge: .bottom) {
                     breakdownPopover(scenes)
                 }
-                .help("The scene list pulled from IAFD")
+                .help("The scene list pulled from the credits site")
             )) {
                 performerRow
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1665,7 +1665,7 @@ struct ProjectDetailView: View {
             Button {
                 viewModel.refreshCoverArt(for: project)
             } label: {
-                Label(busy ? "Looking…" : "Refresh from Marketplace",
+                Label(busy ? "Looking…" : "Refresh Covers",
                       systemImage: "arrow.clockwise")
             }
             .disabled(busy)
@@ -1765,7 +1765,7 @@ struct ProjectDetailView: View {
                                 }
                                 .buttonStyle(.link)
                                 .font(.caption2)
-                                .help("Re-read the IAFD page and download any face we don't have")
+                                .help("Re-read their person page and download any face we don't have")
                             }
                         }
                         if showMen {
@@ -1842,7 +1842,7 @@ struct ProjectDetailView: View {
         // it and we kept it, so this opens the right person even when three
         // of them share a name.
         if let link = PerformerStore.shared.iafdLink(name) {
-            Button("View on IAFD") { NSWorkspace.shared.open(link) }
+            Button("View Person Page") { NSWorkspace.shared.open(link) }
             Button("Scrape Performer Data") { viewModel.scrapePerformer(name, from: link) }
         }
         Divider()

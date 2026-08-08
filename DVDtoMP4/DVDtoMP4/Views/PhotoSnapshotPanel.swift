@@ -257,7 +257,7 @@ struct PhotoSnapshotPanel: View {
         }
         .onAppear {
             if performer.isEmpty {
-                performer = session.iafdScenes.first?.femalePerformer
+                performer = session.creditsScenes.first?.femalePerformer
                     ?? session.project.performers.first ?? ""
             }
         }
@@ -361,11 +361,11 @@ struct PhotoSnapshotPanel: View {
             TextField("nobody in particular", text: $performer)
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 200)
-            if !session.iafdPerformers.isEmpty {
+            if !session.creditsPerformers.isEmpty {
                 Menu {
                     Button("No one — just the title") { performer = "" }
                     Divider()
-                    ForEach(session.iafdPerformers, id: \.name) { person in
+                    ForEach(session.creditsPerformers, id: \.name) { person in
                         Button(person.female ? person.name : "\(person.name) ♂") {
                             performer = person.name
                         }
@@ -539,14 +539,14 @@ struct PhotoSnapshotPanel: View {
                       text: Binding(get: { candidatePerformer[url] ?? "" },
                                     set: { candidatePerformer[url] = $0.isEmpty ? nil : $0 }))
                 .textFieldStyle(.plain)
-            if !session.iafdPerformers.isEmpty {
+            if !session.creditsPerformers.isEmpty {
                 Menu {
                     Button("Same as above\(performer.isEmpty ? "" : " — \(performer)")") {
                         candidatePerformer[url] = nil
                     }
                     Section("Cast") {
-                        let cast = session.iafdPerformers.filter(\.female)
-                            + session.iafdPerformers.filter { !$0.female }
+                        let cast = session.creditsPerformers.filter(\.female)
+                            + session.creditsPerformers.filter { !$0.female }
                         ForEach(cast, id: \.name) { person in
                             Button(person.female ? person.name : "\(person.name) ♂") {
                                 candidatePerformer[url] = person.name

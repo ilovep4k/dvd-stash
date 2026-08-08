@@ -875,9 +875,9 @@ final class ChapterRipSession: Identifiable {
     /// per-group naming, the full gendered cast feeds the dropdowns, and the
     /// source URL renders as a link in the Scene Ripper header. Reloadable so
     /// an in-picker IAFD lookup fills everything without reopening.
-    private(set) var iafdScenes: [SceneCredit] = []
-    private(set) var iafdPerformers: [Performer] = []
-    private(set) var iafdURL: String?
+    private(set) var creditsScenes: [SceneCredit] = []
+    private(set) var creditsPerformers: [Performer] = []
+    private(set) var creditsURL: String?
 
     /// First-frame previews per chapter, streamed in by
     /// ChapterThumbnailService. Black frames (fade-ins) mark scene starts.
@@ -918,9 +918,9 @@ final class ChapterRipSession: Identifiable {
         self.source = disc
         self.sceneOffset = Self.sceneOffset(project: project, source: disc)
         let meta = ProjectMetadataService.read(projectFolder: project.folderURL)
-        self.iafdScenes = (meta?.scenes ?? []).sorted { $0.number < $1.number }
-        self.iafdPerformers = meta?.allPerformers ?? []
-        self.iafdURL = meta?.sourceURL
+        self.creditsScenes = (meta?.scenes ?? []).sorted { $0.number < $1.number }
+        self.creditsPerformers = meta?.allPerformers ?? []
+        self.creditsURL = meta?.sourceURL
         // Saved choices from a previous visit win over name-based suggestions.
         if let saved = RipChoicesStore.load(folder: project.folderURL,
                                             disc: project.choicesDisc(disc), title: title.index) {
@@ -1300,11 +1300,11 @@ final class ChapterRipSession: Identifiable {
 
     /// Re-read the IAFD data from the project's metadata.md — called after an
     /// in-picker IAFD lookup lands.
-    func reloadIAFDScenes() {
+    func reloadCreditsScenes() {
         let meta = ProjectMetadataService.read(projectFolder: project.folderURL)
-        iafdScenes = (meta?.scenes ?? []).sorted { $0.number < $1.number }
-        iafdPerformers = meta?.allPerformers ?? []
-        iafdURL = meta?.sourceURL
+        creditsScenes = (meta?.scenes ?? []).sorted { $0.number < $1.number }
+        creditsPerformers = meta?.allPerformers ?? []
+        creditsURL = meta?.sourceURL
     }
 
     // MARK: - Performer fields (Scene Ripper)
@@ -1314,8 +1314,8 @@ final class ChapterRipSession: Identifiable {
     func canonicalName(_ typed: String) -> String {
         let trimmed = typed.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return typed }
-        var known = iafdPerformers.map(\.name)
-        known += iafdScenes.map(\.femalePerformer)
+        var known = creditsPerformers.map(\.name)
+        known += creditsScenes.map(\.femalePerformer)
         known += project.performers
         return known.first {
             $0.compare(trimmed, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
@@ -1341,7 +1341,7 @@ final class ChapterRipSession: Identifiable {
     /// The IAFD scene number a group maps to, read from its start chapter's
     /// name ("Sc_03" → 3). Discs usually run Intro, Scene 1…N, outro — the
     /// Sc markers are the reliable anchor, not the group's position.
-    func iafdSceneNumber(forStart start: Int) -> Int? {
+    func creditsSceneNumber(forStart start: Int) -> Int? {
         guard var name = title.chapters.first(where: { $0.index == start })?.name?.lowercased()
         else { return nil }
         guard name.hasPrefix("sc") else { return nil }
@@ -1371,8 +1371,8 @@ final class ChapterRipSession: Identifiable {
     /// two or three women in it, and pinning only the lead left the others
     /// credited to no scene at all.
     func suggestedPerformers(forStart start: Int) -> [String]? {
-        guard let number = iafdSceneNumber(forStart: start),
-              let scene = iafdScenes.first(where: { $0.number == number })
+        guard let number = creditsSceneNumber(forStart: start),
+              let scene = creditsScenes.first(where: { $0.number == number })
         else { return nil }
         return Self.cast(of: scene)
     }
@@ -1398,8 +1398,8 @@ final class ChapterRipSession: Identifiable {
     /// `suggestedPerformers`.
     private func positionalPerformers(index: Int) -> [String]? {
         let nth = index + sceneOffset
-        guard nth < iafdScenes.count else { return nil }
-        return Self.cast(of: iafdScenes[nth])
+        guard nth < creditsScenes.count else { return nil }
+        return Self.cast(of: creditsScenes[nth])
     }
 
     func toggleBoundary(at chapter: Int) {

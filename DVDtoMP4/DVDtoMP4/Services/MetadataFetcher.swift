@@ -71,7 +71,7 @@ actor MetadataFetcher {
         // Default transport: the persistent hidden browser session — real
         // fingerprint, stored challenge cookies, polite pacing. The direct
         // URLSession path below survives as the opt-out.
-        if AppSettings.shared.iafdBrowserFetch {
+        if AppSettings.shared.browserFetch {
             return try await BrowserSession.shared.fetchHTML(from: url, until: ready)
         }
         var request = URLRequest(url: url)

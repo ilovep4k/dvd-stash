@@ -106,9 +106,9 @@ final class ConversionViewModel {
             return
         }
         guard let urlString = meta.sourceURL, let url = URL(string: urlString) else {
-            log("Performer pics: \(project.title) has no IAFD page — faces come from IAFD's "
+            log("Performer pics: \(project.title) has no credits page — faces come from its "
                 + "cast box, and this metadata.md was written from another source. "
-                + "Find Metadata → IAFD to add one.")
+                + "Find Metadata to add one.")
             return
         }
         // Trigger on the WHOLE credited cast, not just the women. The fetch
@@ -189,11 +189,11 @@ final class ConversionViewModel {
                     self?.headshotsVersion &+= 1
                     self?.activePerformerPage = person
                     self?.log("\(person.name): \(person.facts.count) facts, "
-                              + "\(person.credits.count) credits from IAFD")
+                              + "\(person.credits.count) credits from their page")
                 }
             } catch {
                 await MainActor.run {
-                    self?.log("Could not read \(name)'s IAFD page: "
+                    self?.log("Could not read \(name)'s person page: "
                               + error.localizedDescription, level: .warning)
                 }
             }
@@ -361,7 +361,7 @@ final class ConversionViewModel {
             if let miss {
                 log("Cover: \(miss)", level: .warning)
             } else {
-                logProjectEvent(folder, "Re-fetched cover art from Adult DVD Marketplace")
+                logProjectEvent(folder, "Re-fetched cover art")
             }
             refreshProject(projects.first { $0.folderURL == folder } ?? project)
         }
@@ -821,7 +821,7 @@ final class ConversionViewModel {
         #endif
         guard let meta = ProjectMetadataService.read(projectFolder: project.folderURL),
               !meta.scenes.isEmpty else {
-            log("Rename scenes: no IAFD scene breakdown in metadata.md — run Find Metadata first",
+            log("Rename scenes: no scene breakdown in metadata.md — run Find Metadata first",
                 level: .warning)
             return
         }
@@ -1041,7 +1041,7 @@ final class ConversionViewModel {
                 refreshed = projects.first { $0.folderURL == folder } ?? refreshed
             }
             noteDiscFeatures(of: refreshed)
-            let iafd = await autoFetchIAFD(for: refreshed)
+            let iafd = await autoFetchCredits(for: refreshed)
             ProjectMetadataService.invalidate(folder)
             noteMetadataGaps(for: folder, marketplace: facts, iafd: iafd)
             if facts == nil && iafd == nil {
@@ -2221,18 +2221,18 @@ final class ConversionViewModel {
             // Organize and anything moving on screen. Tidy needs nothing from
             // it, so Tidy no longer waits for it — only the step that actually
             // uses the session does. Once per batch either way.
-            readinessCheck = AppSettings.shared.iafdBrowserFetch ? Task { @MainActor in
+            readinessCheck = AppSettings.shared.browserFetch ? Task { @MainActor in
                 // Logged either way. Only the challenged case used to say
                 // anything, so a slow or wedged check was a step sitting at 0%
                 // with an empty log — the next line written is the one AFTER
                 // this await, so silence here reads as the app doing nothing.
-                self.log("IAFD session: checking the browser can reach the site…")
+                self.log("Browser session: checking it can reach the credits site…")
                 let state = await BrowserSession.shared.checkReadiness()
                 if case .challenged(let why) = state {
-                    self.log("IAFD session needs a person — \(why). Continuing without performer "
+                    self.log("Browser session needs a person — \(why). Continuing without performer "
                              + "names; scenes can be renamed from the breakdown later.", level: .warning)
                 } else {
-                    self.log("IAFD session: ready")
+                    self.log("Browser session: ready")
                 }
             } : nil
             while !organizeQueue.isEmpty {
@@ -2317,13 +2317,13 @@ final class ConversionViewModel {
             let needsMetadata = plan.runs(
                 .metadata, auto: current.metadataMD == nil || current.coverFront == nil)
             var marketplaceReason: String?
-            var iafdReason: String?
+            var creditsReason: String?
             if (needsScan || needsMetadata), !stopped() {
                 beginStep(needsScan ? .scan : .metadata,
                           needsScan && needsMetadata
                           ? "Reading the disc and searching for metadata…"
                           : (needsScan ? "Reading the disc's titles (HandBrake)…"
-                                       : "Searching Adult DVD Marketplace…"),
+                                       : "Searching for metadata…"),
                           for: folder, expected: needsScan ? 30 : 45)
                 let stepIndex = needsScan ? 1 : 2
                 job?.advance(step: stepIndex, progress: 0)
@@ -2376,13 +2376,13 @@ final class ConversionViewModel {
                 }
                 current = projects.first { $0.folderURL == folder } ?? current
                 noteDiscFeatures(of: current)
-                let reason = await autoFetchIAFD(for: current)
+                let reason = await autoFetchCredits(for: current)
                 current = projects.first { $0.folderURL == folder } ?? current
                 ProjectMetadataService.invalidate(folder)
                 // Surface it on the project rather than burying it in the log:
                 // a scene breakdown is what the rip names come from, so a
                 // silent miss here costs real work later.
-                iafdReason = reason
+                creditsReason = reason
             }
             // Judge BOTH halves: the covers and release facts come from
             // Marketplace, the scene breakdown from IAFD, and either can miss
@@ -2391,7 +2391,7 @@ final class ConversionViewModel {
             // Unconditional, including on a re-run that skipped metadata: this
             // reads the folder rather than this run, so it is also what clears
             // a banner whose gap somebody has since filled in by hand.
-            noteMetadataGaps(for: folder, marketplace: marketplaceReason, iafd: iafdReason)
+            noteMetadataGaps(for: folder, marketplace: marketplaceReason, iafd: creditsReason)
             // The tick, though, is a claim about this run. A re-run with
             // metadata unticked used to show a finished Find Metadata step it
             // never performed.
@@ -4751,7 +4751,7 @@ final class ConversionViewModel {
         // data + performers). No exact match / DNS-blocked → logged, the
         // user finishes by hand.
         if chaseCredits {
-            await autoFetchIAFD(for: project)
+            await autoFetchCredits(for: project)
         }
     }
 
@@ -4770,7 +4770,7 @@ final class ConversionViewModel {
 
     @MainActor
     @discardableResult
-    func autoFetchIAFD(for project: DVDProject) async -> String? {
+    func autoFetchCredits(for project: DVDProject) async -> String? {
         do {
             let service = MetadataFetcher()
             let results = try await service.search(title: project.title)
@@ -4780,20 +4780,20 @@ final class ConversionViewModel {
                 // this title. That is a genuine answer, and the fix is a human
                 // looking at the same page — so say exactly that rather than
                 // blaming the folder name.
-                log("IAFD: \(results.count) result(s) for \(project.title), none an exact match — open Find Metadata to pick",
+                log("Credits: \(results.count) result(s) for \(project.title), none an exact match — open Find Metadata to pick",
                     level: .warning)
                 return results.isEmpty
                     ? "The search page listed no titles at all — open Find Metadata and try a shorter title"
                     : "\(results.count) result(s), none matching \"\(project.title)\" exactly — open Find Metadata to pick the right one"
             }
-            try await importIAFD(fromMovieURL: hit.url, for: project)
+            try await importCredits(fromMovieURL: hit.url, for: project)
             return nil
-        } catch ProjectMetadataService.MetadataError.alreadyHasIAFD {
-            log("IAFD: metadata.md already has an IAFD section")
+        } catch ProjectMetadataService.MetadataError.alreadyHasCredits {
+            log("Credits: metadata.md already has a breakdown section")
             return nil
         } catch {
-            log("IAFD auto-lookup failed: \(error.localizedDescription)", level: .warning)
-            return "IAFD lookup failed: \(error.localizedDescription)"
+            log("Credits auto-lookup failed: \(error.localizedDescription)", level: .warning)
+            return "Credits lookup failed: \(error.localizedDescription)"
         }
     }
 
@@ -4817,10 +4817,10 @@ final class ConversionViewModel {
         let hasCover = project?.coverFront != nil
         var gaps: [String] = []
         if !hasCover {
-            gaps.append(marketplace ?? "No cover art — Marketplace has nothing for this title yet")
+            gaps.append(marketplace ?? "No cover art — the facts sites had nothing for this title yet")
         }
         if !hasScenes {
-            gaps.append(iafd ?? "No IAFD scene breakdown — rip names come from it, so this one matters")
+            gaps.append(iafd ?? "No scene breakdown — rip names come from it, so this one matters")
         }
         guard !gaps.isEmpty else { clearMetadataIssue(folder); return }
         metadataIssues[folder] = gaps.joined(separator: " · ")
@@ -4875,7 +4875,7 @@ final class ConversionViewModel {
     /// Fetch one IAFD movie page and save its metadata into the project —
     /// shared by the auto-lookup and the manual pick-the-right-movie sheet.
     @MainActor
-    func importIAFD(fromMovieURL urlString: String, for project: DVDProject) async throws {
+    func importCredits(fromMovieURL urlString: String, for project: DVDProject) async throws {
         guard let url = URL(string: urlString) else {
             throw URLError(.badURL)
         }
@@ -4884,15 +4884,15 @@ final class ConversionViewModel {
                                            ?? "the built-in parser")
             + " — \(meta.allPerformers.count) cast, \(meta.scenes.count) scene(s)")
         // Headshots land in the shared performer database before the save —
-        // even an alreadyHasIAFD outcome keeps the pictures.
+        // even an alreadyHasCredits outcome keeps the pictures.
         let pics = await PerformerStore.shared.fetchHeadshots(for: meta.allPerformers)
         if pics > 0 {
             headshotsVersion += 1
             log("Performer pics: \(pics) downloaded")
         }
-        try ProjectMetadataService.saveIAFD(meta, sourceURL: urlString, projectFolder: project.folderURL)
-        log("IAFD: imported \(meta.title) — \(meta.scenes.count) scene(s)")
-        logProjectEvent(project.folderURL, "IAFD import: \(meta.title) — \(meta.scenes.count) scene(s)")
+        try ProjectMetadataService.saveCredits(meta, sourceURL: urlString, projectFolder: project.folderURL)
+        log("Credits: imported \(meta.title) — \(meta.scenes.count) scene(s)")
+        logProjectEvent(project.folderURL, "Credits import: \(meta.title) — \(meta.scenes.count) scene(s)")
         if let current = projects.first(where: { $0.folderURL == project.folderURL }) {
             refreshProject(current)
         }

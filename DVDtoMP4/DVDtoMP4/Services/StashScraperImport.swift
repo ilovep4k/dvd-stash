@@ -166,6 +166,24 @@ enum StashScraperImport {
             cast = ScraperDefinition.CastSpec(rows: selector, name: ".")
         }
 
+        // Scenes: NOT a standard Stash movie/group field (Stash hangs scenes
+        // off its scene scraper, not the movie), so this reads a `Scenes:`
+        // block in our own shape. Without it the engine carries no per-scene
+        // timing and the Scene Ripper's "use these scenes" button can't offer
+        // them — the capability has to survive the YAML import, not just exist
+        // in the engine.
+        var scenes: ScraperDefinition.SceneSpec?
+        if let block = spec["Scenes"]?.map,
+           let rows = block["rows"].flatMap({ selector(of: $0, variables: variables) }),
+           let number = block["number"].flatMap({ selector(of: $0, variables: variables) }),
+           let performers = block["performers"].flatMap({ selector(of: $0, variables: variables) }) {
+            scenes = ScraperDefinition.SceneSpec(
+                rows: rows, number: number, performers: performers,
+                title: block["title"].flatMap { selector(of: $0, variables: variables) },
+                minutes: block["minutes"].flatMap { selector(of: $0, variables: variables) },
+                startsBefore: block["startsBefore"].flatMap { selector(of: $0, variables: variables) })
+        }
+
         return ScraperDefinition.MovieSpec(
             title: field("Name") ?? field("Title"),
             // Stash dates are full dates; ours wants the year, and every
@@ -177,7 +195,7 @@ enum StashScraperImport {
             studio: spec["Studio"]?["Name"]
                 .flatMap { self.field(from: $0, variables: variables) }.map { [$0] },
             cast: cast,
-            scenes: nil,
+            scenes: scenes,
             fields: extras.isEmpty ? nil : extras)
     }
 

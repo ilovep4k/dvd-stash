@@ -260,3 +260,13 @@ browser:
   gateURL: https://www.adultdvdempire.com/Account/AgeConfirmation?ageConfirmationClicked=true
   productPath: "^/\\d+/"
   resultLinkSelector: a[href*=".html"]
+
+# Scenes: the engine and importer now carry per-scene title/minutes/startsBefore
+# (a Scenes: block with rows/number/performers + optional title/minutes/
+# startsBefore selectors). AdultEmpire's scene START bound came from its preview
+# STILL image timecodes, which the retired python parsed from image URLs, not a
+# DOM selector — so `startsBefore` needs an xpath authored against a live page
+# (the still's data-timecode/src). Until it is, the Scene Ripper's "Use these
+# scenes" button stays hidden for AE by design (a scene with no start can't
+# place a cut). Title/performers/minutes are safe to add once selectors are
+# confirmed. ponytail: authored in the plugins repo against a live page, not blind.

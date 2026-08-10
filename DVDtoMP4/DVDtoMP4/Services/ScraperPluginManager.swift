@@ -175,20 +175,10 @@ final class ScraperPluginManager {
         return Self.blobSHA(of: data) == remoteSHA ? .installed : .updateAvailable
     }
 
-    /// One decoder for both formats, shared with the engine's own loading.
+    /// One decoder for both formats, shared with the engine's own loading —
+    /// literally the engine's, so install validation and disk loading agree.
     static func decode(_ data: Data, filename: String) -> (ScraperDefinition?, String?) {
-        let ext = (filename as NSString).pathExtension.lowercased()
-        if ext == "json" {
-            do {
-                return (try JSONDecoder().decode(ScraperDefinition.self, from: data), nil)
-            } catch {
-                return (nil, "\(filename): \(error.localizedDescription)")
-            }
-        }
-        guard let text = String(data: data, encoding: .utf8) else {
-            return (nil, "\(filename) is not UTF-8 text")
-        }
-        return StashScraperImport.definition(fromYAML: text)
+        ScraperEngine.decode(data, filename: filename)
     }
 
     /// Git's blob sha: sha1("blob <len>\0" + content). It is what the

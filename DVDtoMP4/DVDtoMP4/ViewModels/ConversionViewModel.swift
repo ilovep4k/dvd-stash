@@ -4715,6 +4715,9 @@ final class ConversionViewModel {
             log("Saved pages: \(messages.joined(separator: "; "))")
             logProjectEvent(folder, "Saved pages import: \(messages.joined(separator: "; "))")
             ProjectMetadataService.invalidate(folder)
+            // runBatch already optimized/trimmed any covers it wrote; drop the
+            // thumb cache so the freshly-written cover redraws.
+            CoverThumbs.invalidate(CoverChange.coverFiles(in: folder))
         } catch {
             log("Saved pages import failed: \(error.localizedDescription)", level: .warning)
         }
@@ -4784,6 +4787,15 @@ final class ConversionViewModel {
     @MainActor
     @discardableResult
     func autoFetchCredits(for project: DVDProject) async -> String? {
+        // Already have the breakdown? Stop BEFORE the network. During Organize
+        // this is reached once per facts import plus an explicit call, and the
+        // old guard (alreadyHasCredits, thrown from saveCredits) only fired
+        // AFTER a full challenge-gated search + movie-page fetch — so a
+        // two-facts-site project paid for three lookups to write the breakdown
+        // once. The write was idempotent; the traffic was not.
+        if ProjectMetadataService.hasSceneBreakdown(projectFolder: project.folderURL) {
+            return nil
+        }
         do {
             let service = MetadataFetcher()
             let results = try await service.search(title: project.title)

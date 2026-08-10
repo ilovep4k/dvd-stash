@@ -76,12 +76,33 @@ final class ProjectMetadataService {
     /// in this app invalidates, so the only staleness window is somebody
     /// editing the file in another app.
     private static var parsed: [URL: MovieMetadata?] = [:]
+    /// Raw metadata.md text, memoized alongside the parsed form. hasContribution
+    /// scans provenance lines the MovieMetadata parse drops, so it needs the
+    /// text — and it is called per site per keystroke from the Find Metadata
+    /// chooser, where an uncached SMB re-read on every keystroke was the cost.
+    private static var rawText: [URL: String?] = [:]
     private static let parsedLock = NSLock()
 
     static func invalidate(_ projectFolder: URL) {
         parsedLock.lock(); defer { parsedLock.unlock() }
-        parsed[projectFolder] = nil
         parsed.removeValue(forKey: projectFolder)
+        rawText.removeValue(forKey: projectFolder)
+    }
+
+    /// metadata.md's text, cached and invalidated by `invalidate`. No snapshot
+    /// means "don't know", so a miss reads the file — a stale cache can only
+    /// fail to be fast, never report the wrong answer, because every writer
+    /// calls invalidate.
+    private static func cachedText(_ projectFolder: URL) -> String? {
+        parsedLock.lock()
+        if let hit = rawText[projectFolder] { parsedLock.unlock(); return hit }
+        parsedLock.unlock()
+        let text = try? String(contentsOf: ProjectLayout.metadataMarkdown(of: projectFolder),
+                               encoding: .utf8)
+        parsedLock.lock()
+        rawText[projectFolder] = text
+        parsedLock.unlock()
+        return text
     }
 
     /// Has this source already written into the project's metadata.md?
@@ -96,8 +117,7 @@ final class ProjectMetadataService {
     ///     - Artwork source: Adult DVD Marketplace
     ///     - Adult DVD Marketplace: fields, cast, and local artwork
     static func hasContribution(from source: String, projectFolder: URL) -> Bool {
-        guard let text = try? String(contentsOf: ProjectLayout.metadataMarkdown(of: projectFolder),
-                                     encoding: .utf8) else { return false }
+        guard let text = cachedText(projectFolder) else { return false }
         let name = source.lowercased()
         for raw in text.components(separatedBy: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces).lowercased()

@@ -25,7 +25,7 @@
     "rows": "//table[@id='titleresult']//tr[.//a[contains(@href,'title.rme')]]",
     "title": ".//a[contains(@href,'title.rme')]",
     "href": ".//a[contains(@href,'title.rme')]/@href",
-    "year": "./td"
+    "year": "./td[not(.//a)]"
   },
   "person": {
     "name": {

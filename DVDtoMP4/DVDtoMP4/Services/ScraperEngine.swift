@@ -129,6 +129,16 @@ struct ScraperDefinition: Codable {
         let rows: String
         let number: String
         let performers: String
+        /// The scene's own title, when the page names scenes.
+        var title: String?
+        /// Duration in minutes (digits extracted).
+        var minutes: String?
+        /// Upper bound on where the scene starts, in SECONDS — the whole
+        /// reason a scene breakdown can place a rip boundary rather than only
+        /// name it. A site that carries a scene's first-preview timecode (or
+        /// any start marker) exposes it here; without it the Scene Ripper's
+        /// "Use these N scenes" button can't offer the scenes, by design.
+        var startsBefore: String?
     }
 
     struct SearchSpec: Codable {
@@ -280,22 +290,15 @@ final class ScraperEngine {
             let files = (try? FileManager.default.contentsOfDirectory(
                 at: directory, includingPropertiesForKeys: nil)) ?? []
             for file in files {
-                let ext = file.pathExtension.lowercased()
-                var definition: ScraperDefinition?
-                if ext == "json" {
-                    definition = (try? Data(contentsOf: file)).flatMap {
-                        try? JSONDecoder().decode(ScraperDefinition.self, from: $0)
-                    }
-                } else if ext == "yml" || ext == "yaml" {
-                    // A Stash CommunityScrapers definition, read as downloaded.
-                    // Anything this reader can't honour is skipped WITH its
-                    // reason rather than half-loaded — a scraper that silently
-                    // lost its cast selector is worse than one that isn't there.
-                    guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-                    let (parsed, why) = StashScraperImport.definition(fromYAML: text)
-                    if let why { skipped.append((file.lastPathComponent, why)) }
-                    definition = parsed
-                }
+                guard ["json", "yml", "yaml"].contains(file.pathExtension.lowercased()) else { continue }
+                guard let data = try? Data(contentsOf: file) else { continue }
+                // The SAME decoder install-validation uses — so a plugin that
+                // installs cannot then vanish from the engine, and a malformed
+                // one is skipped WITH its reason (JSON included) rather than
+                // dropped silently. A scraper that half-loads or disappears
+                // without explanation is worse than one that isn't there.
+                let (definition, why) = Self.decode(data, filename: file.lastPathComponent)
+                if let why { skipped.append((file.lastPathComponent, why)) }
                 guard let definition,
                       seen.insert(definition.name.lowercased()).inserted else { continue }
                 found.append(definition)
@@ -312,6 +315,25 @@ final class ScraperEngine {
     /// Forget loaded definitions — a dropped-in file takes effect without a
     /// relaunch.
     func reload() { cached = nil }
+
+    /// The one decoder for both formats — JSON natively, YAML via the Stash
+    /// importer — used by both disk loading and install validation, so the two
+    /// can never disagree about whether a file is a valid definition. Returns
+    /// a reason string on failure for the caller to surface.
+    static func decode(_ data: Data, filename: String) -> (ScraperDefinition?, String?) {
+        let ext = (filename as NSString).pathExtension.lowercased()
+        if ext == "json" {
+            do {
+                return (try JSONDecoder().decode(ScraperDefinition.self, from: data), nil)
+            } catch {
+                return (nil, "\(filename): \(error.localizedDescription)")
+            }
+        }
+        guard let text = String(data: data, encoding: .utf8) else {
+            return (nil, "\(filename) is not UTF-8 text")
+        }
+        return StashScraperImport.definition(fromYAML: text)
+    }
 
     func definition(for url: URL) -> ScraperDefinition? {
         guard let host = url.host?.lowercased() else { return nil }
@@ -343,7 +365,12 @@ final class ScraperEngine {
     /// Scrape a movie page with whichever definition claims its host.
     /// Returns nil when no definition matches — the caller falls back.
     func parseMovie(html: String, url: URL) throws -> MovieMetadata? {
-        guard let definition = definition(for: url), let spec = definition.movie else { return nil }
+        guard let definition = definition(for: url) else { return nil }
+        return try parseMovie(html: html, url: url, definition: definition)
+    }
+
+    func parseMovie(html: String, url: URL, definition: ScraperDefinition) throws -> MovieMetadata? {
+        guard let spec = definition.movie else { return nil }
         guard let data = html.data(using: .utf8),
               let document = try? XMLDocument(data: data, options: [.documentTidyHTML])
         else { throw ScraperEngineError.badHTML("HTML would not tidy into a document") }
@@ -397,7 +424,24 @@ final class ScraperEngine {
                 guard !people.isEmpty else { continue }
                 // The woman is credited first; prefer one the cast confirms.
                 let female = people.first(where: { females.contains($0) }) ?? people[0]
-                scenes.append(SceneCredit(number: number, femalePerformer: female))
+                // Everything the spec can offer about the scene rides along, so
+                // a rip can be named AND placed: the full cast (not just the
+                // lead), a title, minutes, and the start bound the Scene Ripper
+                // needs. Each is nil when the definition doesn't carry it.
+                let minutes = sceneSpec.minutes.flatMap { text($0, under: row) }
+                    .flatMap { Int($0.filter(\.isNumber)) }
+                let startsBefore = sceneSpec.startsBefore.flatMap { text($0, under: row) }
+                    .flatMap { Int($0.filter(\.isNumber)) }
+                let sceneTitle = sceneSpec.title.flatMap { text($0, under: row) }
+                // `performers` is the women (what a rip is named from);
+                // `detail` is the row as written, men included, for the reader.
+                let women = people.filter { females.contains($0) }
+                scenes.append(SceneCredit(number: number, femalePerformer: female,
+                                          detail: people.joined(separator: ", "),
+                                          title: sceneTitle,
+                                          minutes: minutes,
+                                          startsBefore: startsBefore,
+                                          performers: women.isEmpty ? nil : women))
             }
         }
 
@@ -444,8 +488,19 @@ final class ScraperEngine {
     /// transforms applied and the result percent-encoded.
     static func searchURL(for title: String, definition: ScraperDefinition) -> URL? {
         guard let spec = definition.search else { return nil }
+        return URL(string: spec.url.replacingOccurrences(
+            of: "{query}", with: transformedQuery(for: title, definition: definition)))
+    }
+
+    /// The search title with the definition's queryTransforms applied and
+    /// percent-encoded — the ONE place a site's measured search quirks (commas
+    /// removed, ampersand spelled out) turn into a URL query. Both the
+    /// background fetcher and the visible browser substitute this into their
+    /// template, so an interactive search can't skip the transforms the
+    /// automatic path applies.
+    static func transformedQuery(for title: String, definition: ScraperDefinition) -> String {
         var value = title
-        for step in spec.queryTransforms ?? [] {
+        for step in definition.search?.queryTransforms ?? [] {
             guard let pattern = step.regex,
                   let regex = try? NSRegularExpression(pattern: pattern) else { continue }
             let range = NSRange(value.startIndex..., in: value)
@@ -458,8 +513,7 @@ final class ScraperEngine {
         // .urlQueryAllowed they would split the URL itself.
         var allowed = CharacterSet.urlQueryAllowed
         allowed.remove(charactersIn: "&=+?;,#")
-        let encoded = value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
-        return URL(string: spec.url.replacingOccurrences(of: "{query}", with: encoded))
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
     /// Has this search page finished rendering? Only a marker from the spec
@@ -596,13 +650,23 @@ final class ScraperEngine {
     /// later cell" is as much as any site promises.
     private static func year(in xpath: String?, under row: XMLNode, engine: ScraperEngine) -> Int? {
         guard let xpath else { return nil }
+        // A cell that IS a year wins over one that merely CONTAINS a year: with
+        // a loose xpath like "./td" the title cell ("Debbie Does Dallas 1999")
+        // comes first and would otherwise be read as the release year. Only if
+        // no cell is a bare year do we fall back to an embedded match.
+        var embedded: Int?
         for node in engine.nodes(xpath, in: row) {
-            guard let value = node.stringValue else { continue }
-            if let match = value.range(of: #"\b(19|20)\d{2}\b"#, options: .regularExpression) {
-                return Int(value[match])
+            guard let value = node.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            else { continue }
+            if value.range(of: #"^(19|20)\d{2}$"#, options: .regularExpression) != nil {
+                return Int(value)
+            }
+            if embedded == nil,
+               let match = value.range(of: #"\b(19|20)\d{2}\b"#, options: .regularExpression) {
+                embedded = Int(value[match])
             }
         }
-        return nil
+        return embedded
     }
 
     // MARK: - XPath helpers
@@ -672,6 +736,18 @@ extension ScraperEngine {
               "distributor": ".//a[contains(@href,'distrib')]",
               "notes": ".//i"
             }
+          },
+          "movie": {
+            "title": { "xpath": "//h1" },
+            "cast": { "rows": "//span[@class='perf']", "name": "." },
+            "scenes": {
+              "rows": "//table[@id='scenes']//tr",
+              "number": "./td[1]",
+              "performers": "./td[2]",
+              "title": "./td[3]",
+              "minutes": "./td[4]",
+              "startsBefore": "./td[5]"
+            }
           }
         }
         """
@@ -736,6 +812,51 @@ extension ScraperEngine {
         assert(shared.parseSearch(html: "<body>comprehensive search results</body>",
                                   definition: definition).isEmpty,
                "no table at all is a genuine miss, not a parse failure")
+
+        // A movie page's scene breakdown carries the timing the Scene Ripper
+        // needs — a scene with a start bound can PLACE a cut, not just name it.
+        // parseMovie must populate startsBefore/minutes/title/performers, or
+        // the "use these scenes" button has nothing to offer.
+        let movieHTML = """
+        <html><body><h1>Sample Movie 9</h1>
+        <span class="perf">Jane Doe</span><span class="perf">Mary Smith</span>
+        <table id="scenes"><tbody>
+        <tr><td>1</td><td>Jane Doe, Mary Smith, John Smith</td><td>Opening</td><td>17 min</td><td>180</td></tr>
+        </tbody></table></body></html>
+        """
+        let movieURL = URL(string: "https://www.example.test/title.rme/id=9")!
+        guard let movie = try? shared.parseMovie(html: movieHTML, url: movieURL, definition: definition),
+              let scene = movie.scenes.first else {
+            assertionFailure("the movie page must parse a scene"); return
+        }
+        assert(scene.startsBefore == 180, "scene start bound must survive: \(scene.startsBefore ?? -1)")
+        assert(scene.minutes == 17, "scene minutes must survive: \(scene.minutes ?? -1)")
+        assert(scene.title == "Opening", "scene title must survive: \(scene.title ?? "nil")")
+        assert(scene.femalePerformer == "Jane Doe", scene.femalePerformer)
+        // The full women list is kept (John Smith is unmarked, so not counted
+        // female here); detail carries the row as written.
+        assert(scene.performers?.contains("Mary Smith") == true,
+               "co-performer must not be dropped: \(scene.performers ?? [])")
+        assert(scene.detail?.contains("John Smith") == true, "detail keeps the row as written")
+
+        // A title carrying a year-like number must NOT be read as the release
+        // year: the year cell (a bare year) wins over the title cell that
+        // merely contains one, even under a loose "./td" year xpath.
+        let embeddedYear = """
+        <table id="titleresult"><tbody><tr>\
+        <td class="sorting_1"><a href="https://www.example.test/title.rme/id=1">Studio 2069</a></td>\
+        <td>2004</td><td>Example Video</td></tr></tbody></table>
+        """
+        let embeddedHits = shared.parseSearch(html: embeddedYear, definition: definition)
+        assert(embeddedHits.count == 1 && embeddedHits[0].year == 2004,
+               "the year cell must win over a year inside the title: \(embeddedHits.first?.year ?? -1)")
+
+        // Query transforms are applied wherever the query is built — the same
+        // helper the visible browser now uses, so a comma title can't return
+        // zero results on one path and hits on the other.
+        assert(transformedQuery(for: "Games, Gags, and Giggles 2", definition: definition)
+               == "Games%20Gags%20and%20Giggles%202",
+               transformedQuery(for: "Games, Gags, and Giggles 2", definition: definition))
 
         // The person page, markup shapes captured live: the biodata value is
         // a DIV for exactly one field where every other is a P, the label is

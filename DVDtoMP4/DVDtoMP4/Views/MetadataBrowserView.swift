@@ -417,9 +417,11 @@ final class MetadataBrowserController: NSObject, WKNavigationDelegate, WKUIDeleg
             }
             return
         }
-        var allowed = CharacterSet.urlQueryAllowed
-        allowed.remove(charactersIn: "&=+?;,")
-        let query = title.addingPercentEncoding(withAllowedCharacters: allowed) ?? title
+        // The SAME transform+encode the background fetcher uses, so a comma or
+        // ampersand title doesn't silently return zero results on the path a
+        // user actually clicks. A definition with no queryTransforms just gets
+        // the percent-encoding, as before.
+        let query = ScraperEngine.transformedQuery(for: title, definition: definition)
         guard let url = URL(string: template.replacingOccurrences(of: "{query}", with: query))
         else { return }
         exactMatchTitle = title
@@ -455,7 +457,17 @@ final class MetadataBrowserController: NSObject, WKNavigationDelegate, WKUIDeleg
     private func openExactMatch(_ wanted: String, attempt: Int = 0) {
         guard let site = exactMatchSite else { return }
         let selector = site.definition.browser?.resultLinkSelector ?? "a[href]"
-        let productPath = site.definition.browser?.productPath ?? ""
+        // A malformed productPath would throw inside the injected `new RegExp`,
+        // making evaluateJavaScript return nil — indistinguishable from "not
+        // rendered yet", so the match would silently retry for ~30s and give
+        // up. Validate here and drop a bad pattern to no-filter (with one log)
+        // rather than shipping a throwing regex into the page.
+        var productPath = site.definition.browser?.productPath ?? ""
+        if !productPath.isEmpty,
+           (try? NSRegularExpression(pattern: productPath)) == nil {
+            showToast("\(site.displayName): its productPath filter is an invalid regex — ignoring it")
+            productPath = ""
+        }
         let script = """
         (() => {
           const wanted = \(String(reflecting: wanted));
@@ -638,7 +650,14 @@ struct MetadataSite: Hashable {
         }
         let wanted = norm(service)
         guard !wanted.isEmpty else { return nil }
-        return definitions.filter { $0.movie != nil }
+        let importable = definitions.filter { $0.movie != nil }
+        // An exact name wins outright: "IAFD" must resolve to "IAFD" even when
+        // "IAFDStreaming" is also installed. Only when nothing matches exactly
+        // do we fall back to the loose substring family match (longest wins).
+        if let exact = importable.first(where: { norm($0.name) == wanted }) {
+            return MetadataSite(definition: exact)
+        }
+        return importable
             .filter { wanted.contains(norm($0.name)) || norm($0.name).contains(wanted) }
             .max { norm($0.name).count < norm($1.name).count }
             .map(MetadataSite.init(definition:))
@@ -680,6 +699,15 @@ extension MetadataSite {
         assert(named("SampleDVDEmpireShop", among: defs)?.displayName == "SampleDVDEmpireShop",
                "the long name contains the short one and must keep itself")
         assert(named("Nowhere", among: defs) == nil)
+
+        // The reverse: an EXACT short name, while a strict-superstring
+        // definition is ALSO installed, must resolve to itself — not lose to
+        // the longer family member. This is the "IAFD" vs "IAFDStreaming" case.
+        let short = def(#"{ "name": "Snap", "hosts": ["snap.test"], "movie": { "title": { "xpath": "//h1" } } }"#)
+        let long = def(#"{ "name": "SnapStreaming", "hosts": ["snapstreaming.test"], "movie": { "title": { "xpath": "//h1" } } }"#)
+        assert(named("Snap", among: [long, short])?.displayName == "Snap",
+               "an exact name must win over an installed superstring")
+        assert(named("SnapStreaming", among: [short, long])?.displayName == "SnapStreaming")
 
         // A product page is recognised; a search or browse page is not —
         // that difference is what enables Use This Page.

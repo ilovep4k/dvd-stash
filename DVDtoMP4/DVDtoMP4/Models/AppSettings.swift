@@ -250,7 +250,15 @@ final class AppSettings {
     /// session (real fingerprint + stored challenge cookies). Off = legacy
     /// direct URLSession requests, which challenge walls now tend to 403.
     var browserFetch: Bool {
-        get { UserDefaults.standard.object(forKey: "browserFetch") as? Bool ?? true }
+        // Falls back to the old key so a user who deliberately turned this OFF
+        // isn't silently flipped back on by the rename (the key was
+        // "iafdBrowserFetch"). Writing only the new key lets the old one age
+        // out; reading both keeps the stored opt-out honoured meanwhile.
+        get {
+            UserDefaults.standard.object(forKey: "browserFetch") as? Bool
+                ?? UserDefaults.standard.object(forKey: "iafdBrowserFetch") as? Bool
+                ?? true
+        }
         set { UserDefaults.standard.set(newValue, forKey: "browserFetch") }
     }
 

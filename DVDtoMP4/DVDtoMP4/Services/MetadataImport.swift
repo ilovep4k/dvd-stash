@@ -384,9 +384,30 @@ enum MetadataImport {
                 let target = projectFolder.appendingPathComponent("\(stem).\(ext)")
                 try data.write(to: target)
                 messages.append("Artwork: \(target.lastPathComponent) downloaded")
+                // Optimize AT THE WRITER, so every path that lands a cover gets
+                // it — the hands-free organize import used to skip this because
+                // only the interactive path called finishMetadataImport, and a
+                // 30 MB poster then crossed SMB on every render. Trim the
+                // scanner-bed white first, then shrink; both are no-ops when
+                // there's nothing to gain (ImageOptimizer never grows a file).
+                messages += finalizeCover(at: target)
             } catch {
                 messages.append("Artwork: \(stem) failed — \(error.localizedDescription)")
             }
+        }
+        return messages
+    }
+
+    /// Trim + optimize one just-written cover. Both helpers are no-ops when
+    /// there's nothing to gain, so this is safe to call on every cover the
+    /// import writes.
+    private static func finalizeCover(at url: URL) -> [String] {
+        var messages: [String] = []
+        if let trim = CoverArt.trimWhiteBorder(at: url) {
+            messages.append("Cover: trimmed white border on \(url.lastPathComponent) — \(trim)")
+        }
+        if let saving = ImageOptimizer.optimize(at: url) {
+            messages.append("Cover: optimized \(url.lastPathComponent) — \(saving.text)")
         }
         return messages
     }

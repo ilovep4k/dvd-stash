@@ -1,2 +1,25 @@
-// Entry point — the headless DVD Stash core. Grows in P2.
-console.log('dvd-stash core: placeholder (P2 in progress)');
+// The headless entry point: scan the roots, serve the contracts and the web
+// page. Configuration is environment-first because the NAS/docker deployment
+// has no Settings window:
+//   STASH_LIBRARY   colon-separated library roots (required)
+//   STASH_PORT      default 8790
+//   STASH_TOKEN     optional shared token (empty = open; bind carefully)
+//   STASH_READONLY  "1" refuses the mutating routes
+import { Core } from './server.js';
+
+const roots = (process.env.STASH_LIBRARY ?? '').split(':').filter(Boolean);
+if (!roots.length) {
+  console.error('STASH_LIBRARY is required (colon-separated library roots)');
+  process.exit(2);
+}
+const core = new Core({
+  roots,
+  token: process.env.STASH_TOKEN || undefined,
+  remoteControl: process.env.STASH_READONLY !== '1',
+});
+await core.reload();
+const port = Number(process.env.STASH_PORT ?? 8790);
+core.serve().listen(port, () => {
+  console.log(`dvd-stash core: http://0.0.0.0:${port}/`
+    + (process.env.STASH_TOKEN ? `?token=${process.env.STASH_TOKEN}` : ''));
+});

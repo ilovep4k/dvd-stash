@@ -1,0 +1,1904 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>DVD Library</title>
+<style>
+  /* The Mac's palette, not a browser default. DVD Stash uses SwiftUI's
+     semantic colours, which on this machine resolve light — a white content
+     pane, a grey sidebar, hairline separators, system blue for selection. The
+     phone showing the same library in reverse video read as a different app.
+
+     Everything below refers to these and nothing else, so the whole theme is
+     this one block. (A dark variant would be a second block under
+     prefers-color-scheme; deliberately not added — "not dark" was the ask.) */
+  :root {
+    color-scheme: light;
+    --bg:#ffffff;        /* content pane — Finder's white detail area */
+    --panel:#f0f0f3;     /* sidebar — the grey one, a shade under the content */
+    --card:#fbfbfd;      /* a box on the content pane */
+    --sunk:#f5f5f8;      /* a row inside a box */
+    --hover:#eeeef2;
+    --line:#dcdce1;      /* separatorColor at light */
+    --fg:#1d1d1f;        /* labelColor */
+    --dim:#6e6e73;       /* secondaryLabelColor */
+    --sel:#0a5fd6;       /* selection fill / accent */
+    --chip:#eaeaef;      /* quaternary fill — pills, placeholders */
+    --img:#e6e6ea;       /* where a picture will be, before it loads */
+    --good:#1c7a41; --warn:#8a5a12; --bad:#c0342b;
+  }
+  * { box-sizing: border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--fg); overflow:hidden;
+         -webkit-text-size-adjust:100%;
+         font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif; }
+  button, input, select { font:inherit; color:inherit; }
+
+  /* Two panes on a real screen, one at a time on a phone — the same split the
+     Mac window collapses to when it gets narrow. */
+  #app { display:grid; grid-template-columns:300px 1fr; height:100%; }
+  #sidebar { display:flex; flex-direction:column; min-height:0;
+             background:var(--panel); border-right:1px solid var(--line); }
+  #detail { min-height:0; overflow:auto; }
+
+  /* Sidebar */
+  .sbhead { padding:12px; padding-top:max(12px,env(safe-area-inset-top));
+            border-bottom:1px solid var(--line); display:flex; flex-direction:column; gap:8px; }
+  .sbtitle { display:flex; align-items:baseline; gap:8px; }
+  .sbtitle h1 { font-size:15px; font-weight:600; margin:0; }
+  .count { font-size:11px; color:var(--dim); }
+  input[type=search] { width:100%; padding:7px 10px; border-radius:7px; font-size:16px;
+                       border:1px solid var(--line); background:var(--bg); }
+  .sbrow { display:flex; gap:8px; align-items:center; }
+  select { flex:1; padding:5px 8px; border-radius:6px; border:1px solid var(--line);
+           background:var(--bg); font-size:12px; }
+  .toggle { font-size:11px; color:var(--dim); display:flex; align-items:center; gap:4px;
+            white-space:nowrap; cursor:pointer; }
+
+  #list { flex:1; overflow:auto; padding:6px; }
+  .group { font-size:10px; font-weight:700; letter-spacing:.06em; text-transform:uppercase;
+           color:var(--dim); padding:10px 8px 4px; }
+  .row { display:flex; gap:9px; align-items:center; padding:6px; border-radius:7px;
+         cursor:pointer; }
+  .row:hover { background:var(--hover); }
+  /* A selected sidebar row on macOS is a filled accent rectangle with white
+     text — the label has to flip too, or it stays dark on blue. */
+  .row.on { background:var(--sel); color:#fff; }
+  .row.on .rsub { color:#d8e4f7; }
+  .rthumb { width:34px; height:47px; flex:none; border-radius:4px; object-fit:cover;
+            background:var(--img); }
+  .rname { font-size:12.5px; line-height:1.3; overflow:hidden; text-overflow:ellipsis;
+           display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .rsub { font-size:10.5px; color:var(--dim); }
+  .blur { filter:blur(7px); }
+
+  /* Cast — the Mac's performer row: a face, a name, a heart if preferred.
+     Wraps rather than scrolls sideways, for the same reason it does there:
+     a horizontal scroller hides everyone past the fold. */
+  .cast { display:flex; flex-wrap:wrap; gap:12px; }
+  .face { width:76px; background:none; border:0; padding:0; color:inherit;
+          display:flex; flex-direction:column; align-items:center; gap:3px;
+          cursor:pointer; font:inherit; }
+  .face img, .face .noface {
+          width:44px; height:44px; border-radius:50%; object-fit:cover;
+          background:var(--chip); display:grid; place-items:center; font-size:20px; }
+  .face .wrap { position:relative; }
+  .face .heart { position:absolute; right:-2px; bottom:-2px; font-size:11px;
+                 background:var(--bg); border-radius:50%; padding:1px 2px; }
+  .cname { font-size:10.5px; line-height:1.25; text-align:center; word-break:break-word; }
+  .face:hover .cname { text-decoration:underline; }
+  /* "+N more" and "Also Starring" — <details>, so the fold costs no JS and no
+     state that has to survive a re-render. The Mac caps the visible faces at
+     two rows for the same reason: everything under the cast is a button, and a
+     disc crediting thirty people would push them off the screen. */
+  .more { margin-top:8px; }
+  .more > summary { font-size:11.5px; color:var(--sel); cursor:pointer; list-style:none;
+                    padding:2px 0; }
+  .more > summary::-webkit-details-marker { display:none; }
+  .more > summary::before { content:"\203A "; display:inline-block; transition:transform .15s; }
+  .more[open] > summary::before { transform:rotate(90deg); }
+  .more > .cast { margin-top:8px; }
+
+  /* Scene cards. auto-fill so a phone gets one wide column and a desktop
+     gets a grid, without either being told a pixel width. */
+  .scenegrid { display:grid; gap:10px; margin-top:2px;
+               grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); }
+  .scard { position:relative; padding:0; border:1px solid var(--line); border-radius:8px;
+           overflow:hidden; background:var(--card); color:inherit; font:inherit;
+           text-align:left; cursor:pointer; }
+  .scard img { width:100%; aspect-ratio:16/9; object-fit:cover; display:block;
+               background:var(--img); }
+  .splay { position:absolute; top:calc(50% - 30px); left:50%; transform:translate(-50%,-50%);
+           width:38px; height:38px; border-radius:50%; background:#000a; color:#fff;
+           display:grid; place-items:center; font-size:14px; }
+  .sfav { position:absolute; top:6px; right:8px; color:#ffcc45; font-size:15px;
+          text-shadow:0 1px 3px #000; }
+  .sinfo { display:block; padding:6px 8px; }
+  .sname { display:block; font-size:12.5px; line-height:1.3; overflow:hidden;
+           text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2;
+           -webkit-box-orient:vertical; }
+
+  /* Scene Plan — the ripper's cards, wide enough to see what's in the frame */
+  .plan { display:flex; flex-wrap:wrap; gap:10px; margin-top:8px; }
+  .pcard { width:190px; border:1px solid var(--line); border-radius:8px; overflow:hidden;
+           background:var(--card); }
+  .pcard img, .pnothumb { width:100%; aspect-ratio:16/10; object-fit:cover;
+                          display:block; background:var(--img); }
+  .pnothumb { display:grid; place-items:center; color:var(--dim); font-size:11px; }
+  .pinfo { padding:6px 8px; font-size:12px; }
+  .planhead { margin-bottom:2px; }
+
+  /* Files */
+  .frow { display:flex; align-items:center; gap:8px; width:100%; background:none;
+          border:0; color:inherit; font:inherit; font-size:12.5px; text-align:left;
+          padding:4px 6px; border-radius:5px; cursor:default; }
+  .frow.act { cursor:pointer; }
+  .frow:hover { background:var(--hover); }
+  .fchev { width:12px; flex:none; color:var(--dim); font-size:11px; }
+  .fname { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  /* Detail */
+  .empty { display:grid; place-items:center; height:100%; color:var(--dim); padding:24px;
+           text-align:center; }
+  /* A grid, not a flex row, because the three blocks want DIFFERENT orders on
+     the two shapes and only one of them may exist in the DOM.
+       wide   — poster left, title right, cast under the poster
+       narrow — poster, TITLE, then cast
+     That narrow order is ProjectDetailView.narrowHeader's: the title comes
+     before the cast. Rendering the cast inside the poster column put a box of
+     faces between the artwork and the name of the film. */
+  .dhead { display:grid; gap:20px; padding:20px; align-items:start;
+           padding-top:max(20px,env(safe-area-inset-top));
+           grid-template-columns:380px minmax(0,1fr);
+           grid-template-areas:"cover meta" "cast meta"; }
+  .covercol { grid-area:cover; }   /* 2x — the poster is the point of the page */
+  .castcol { grid-area:cast; }
+  .cover { width:100%; aspect-ratio:.72; object-fit:cover; border-radius:10px;
+           background:var(--img); display:block; box-shadow:0 6px 22px rgba(0,0,0,.16);
+           cursor:zoom-in; }
+  .dots { display:flex; gap:5px; justify-content:center; padding-top:8px; }
+  .dot { width:6px; height:6px; border-radius:50%; background:#c8c8ce; cursor:pointer;
+         border:none; padding:0; }
+  .dot.on { background:#8e8e93; }
+  .dmeta { grid-area:meta; min-width:0; }
+  .dmeta h2 { font-size:24px; font-weight:700; margin:0 0 4px; line-height:1.2; }
+  .performers { color:var(--dim); font-size:14px; margin-bottom:12px; }
+  .performers.preferred { color:var(--fg); font-weight:600; }
+  .orgtick { color:var(--good); font-size:.7em; vertical-align:middle; }
+  .rowtick { color:var(--good); }
+  .pills { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; }
+  .pill { font-size:11.5px; padding:3px 9px; border-radius:999px; background:var(--chip);
+          color:#3c3c43; border:none; cursor:pointer; }
+  .pill:hover { background:#dededf; }
+  .pill.green { background:#d8f0e0; color:var(--good); }
+  .pill.orange { background:#fbe8cc; color:var(--warn); }
+  .pill.plain { cursor:default; }
+  /* The Kind, as a pill you can change — the Mac's control, which is the pill
+     itself rather than a pill with a menu beside it. `appearance:none` is what
+     drops the platform chrome; without it a <select> renders as a grey box in
+     a row of round chips and reads as something else entirely. */
+  .kindsel { font-size:11.5px; padding:3px 9px; border-radius:999px; background:var(--chip);
+             color:#3c3c43; border:none; cursor:pointer; font-family:inherit;
+             appearance:none; -webkit-appearance:none; }
+  .kindsel:hover { background:#dededf; }
+  .kindsel.feature { background:#d9e6fb; color:#1c4fa8; }
+  .kindsel.junk { background:var(--sunk); color:var(--dim); }
+
+  /* Images: a FLOW, not a grid, and that is the Mac's decision rather than a
+     shortcut. `ImageGridView` was a four-column grid of equal cells and this
+     library's contact sheets are 1024 x 6214 — a cell gave one of them a
+     quarter of the pane and then cropped it to a letterbox, hogging the width
+     AND throwing the picture away. So every thumbnail is the same HEIGHT and
+     as wide as its own shape makes it, packed left to right.
+
+     The clamps are the same rule too: never wider than 16:9, so one panorama
+     can't take the row, and never narrower than 24px, because a true-to-shape
+     sliver of that contact sheet is 15px and too thin to aim at. `contain` is
+     what makes the clamp letterbox instead of crop — nothing here is cropped. */
+  .imgflow { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-start; }
+  /* No background. `contain` inside a clamped box letterboxes by definition —
+     a panorama is 160x47 in a 160x90 slot — and a fill paints those bars, so
+     the picture reads as a broken image in a grey frame. The Mac's tile has no
+     fill for the same reason: the gap is meant to be the page. */
+  .imgflow img { height:90px; width:auto; max-width:160px; min-width:24px;
+                 object-fit:contain; border-radius:6px;
+                 display:block; cursor:pointer; }
+  .imgfolder { height:90px; width:110px; border:0; border-radius:6px; cursor:pointer;
+               background:var(--sunk); color:var(--fg); font-family:inherit; font-size:11.5px;
+               display:flex; flex-direction:column; align-items:center; justify-content:center;
+               gap:4px; padding:4px; }
+  .imgfolder:hover { background:var(--hover); }
+  .imgback { background:none; border:0; padding:0 0 8px; color:var(--sel);
+             font-family:inherit; font-size:12.5px; cursor:pointer; }
+
+  .box { margin:0 20px 16px; border:1px solid var(--line); border-radius:10px;
+         background:var(--card); }
+  /* A box in the header grid rather than in the run below it — the grid's own
+     gap does the spacing. */
+  .box.inline { margin:0; }
+  .boxhead { display:flex; align-items:center; gap:8px; padding:10px 14px;
+             border-bottom:1px solid var(--line); font-size:12px; font-weight:600;
+             color:var(--dim); text-transform:uppercase; letter-spacing:.05em; }
+  .boxbody { padding:12px 14px; }
+  .kv { display:flex; gap:10px; font-size:13px; padding:3px 0; }
+  .kv b { color:var(--dim); font-weight:500; min-width:92px; flex:none; }
+  .scene { display:flex; gap:10px; align-items:center; width:100%; text-align:left;
+           padding:9px 10px; margin-bottom:6px; background:var(--sunk);
+           border:1px solid var(--line); border-radius:8px; cursor:pointer; }
+  .scene:last-child { margin-bottom:0; }
+  .scene:hover { background:var(--hover); }
+  .play { width:26px; height:26px; flex:none; border-radius:50%; background:var(--chip);
+          display:grid; place-items:center; font-size:10px; }
+  .snum { font-size:11px; color:var(--dim); min-width:22px; flex:none; }
+  .muted { color:var(--dim); font-size:13px; }
+  .disc { padding:8px 10px; margin-bottom:6px; background:var(--sunk);
+          border:1px solid var(--line); border-radius:8px; font-size:13px; }
+  .disc.on { border-color:var(--sel); }
+  .title { display:flex; gap:10px; align-items:flex-start; padding:6px 10px 6px 22px;
+           font-size:12.5px; color:#3c3c43; }
+  .logline { font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; padding:2px 0;
+             border-bottom:1px solid var(--line); word-break:break-word; }
+  .logline.warning { color:var(--warn); }
+  .logline.error { color:var(--bad); }
+  .note { color:var(--dim); font-size:12px; padding:2px 0; }
+
+  /* Sheets. A dialog is a panel, so it takes the panel colours — every one of
+     them was black before, on top of having no .head/.body rule at all, which
+     is why the Queue and Ripper sheets arrived as unpadded text on a void. */
+  dialog { border:1px solid var(--line); padding:0; background:var(--bg); color:var(--fg);
+           max-width:96vw; max-height:94vh; border-radius:12px;
+           box-shadow:0 18px 50px rgba(0,0,0,.28); }
+  dialog::backdrop { background:rgba(0,0,0,.35); }
+  dialog .head { display:flex; align-items:center; justify-content:space-between; gap:12px;
+                 padding:12px 16px; border-bottom:1px solid var(--line);
+                 background:var(--panel); border-radius:12px 12px 0 0; }
+  dialog .body { padding:14px 16px; overflow:auto; max-height:76vh; }
+  dialog input[type=search] { border:1px solid var(--line); background:var(--bg); }
+
+  /* Stays dark, deliberately: a picture is what you are looking at, and a
+     light frame around it is glare. Same reason the Mac's own player puts its
+     chrome on the picture. */
+  #lightbox { background:#000; color:#f2f2f2; border-color:#000; }
+  .x { background:none; border:none; color:inherit; opacity:.6; font-size:22px; line-height:1;
+       cursor:pointer; }
+  .x:hover { opacity:1; }
+  #lightbox img { display:block; max-width:96vw; max-height:94vh; object-fit:contain; }
+
+  /* Scene Details sheet */
+  #sceneDetails .head { justify-content: flex-end; }
+  .sdplayer { width:100%; max-width:900px; background:#000; margin-bottom:16px; }
+  .sdplayer video { width:100%; max-height:60vh; }
+  .sdsource { display:flex; gap:8px; margin-bottom:12px; }
+  .sdsource button { padding:5px 12px; border-radius:6px; border:1px solid var(--line);
+                     background:var(--card); color:var(--fg); cursor:pointer; font-size:13px; }
+  .sdsource button.on { background:var(--sel); border-color:var(--sel); color:#fff; }
+  .sdsource button:disabled { opacity:.5; cursor:default; }
+  /* A heart, not a button with a heart in it — without the reset it inherits
+     the UA's push-button chrome and reads as a grey box. */
+  .sdheart { background:none; border:0; padding:2px 4px; font-size:24px; line-height:1;
+             color:var(--chip); cursor:pointer; flex:none; }
+  .sdheart:hover { color:#d8b0bd; }
+  .sdheart.on, .sdheart.on:hover { color:#ff1b6d; }
+  .sdinfo { display:flex; gap:12px; margin-bottom:12px; align-items:flex-start; }
+  .sdmeta { flex:1; }
+  .sdname { font-size:16px; font-weight:600; margin-bottom:6px; }
+  .sdrow { display:flex; gap:8px; margin-bottom:4px; font-size:13px; }
+  .sdrow b { color:var(--dim); min-width:70px; flex:none; }
+  .sdproject { color:var(--sel); cursor:pointer; }
+  .sdproject:hover { text-decoration:underline; }
+
+  /* Actions + queue */
+  .actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
+  /* An AppKit push button: white face, hairline border, a shadow of one pixel. */
+  .btn { font-size:13px; padding:7px 14px; border-radius:8px; border:1px solid #c9c9ce;
+         background:#fff; color:var(--fg); cursor:pointer;
+         box-shadow:0 1px 1px rgba(0,0,0,.04); }
+  .btn:hover:not(:disabled) { background:var(--hover); }
+  .btn:disabled { opacity:.45; cursor:default; }
+  .btn.primary { background:var(--sel); border-color:var(--sel); color:#fff; }
+  .btn.primary:hover:not(:disabled) { background:#0a54bd; }
+  .btn.danger { background:#fff; border-color:#dfb3b0; color:var(--bad); }
+  .btn.danger:hover:not(:disabled) { background:#fdf0ef; }
+  /* Dark on purpose — a toast is a notification over the page, not part of it. */
+  .toast { position:fixed; left:50%; transform:translateX(-50%); bottom:22px; z-index:60;
+           background:#2a2a2c; color:#f5f5f7; border-radius:9px;
+           padding:10px 16px; font-size:13px; max-width:88vw;
+           box-shadow:0 8px 26px rgba(0,0,0,.3); }
+  .qbtn { position:fixed; right:16px; bottom:16px; z-index:40; border-radius:999px;
+          padding:10px 16px; font-size:13px; border:1px solid var(--line); background:#fff;
+          color:var(--fg); cursor:pointer; box-shadow:0 6px 20px rgba(0,0,0,.16); }
+  .qbtn.busy { background:var(--sel); border-color:var(--sel); color:#fff; }
+  /* The bell sits above Queue rather than beside it — on a phone two pills
+     side by side reach the middle of the screen and cover the poster. */
+  .qbtn.bell { bottom:64px; }
+  .nrow { display:flex; gap:10px; align-items:baseline; width:100%; text-align:left;
+          padding:9px 10px; margin-bottom:6px; background:var(--sunk);
+          border:1px solid var(--line); border-radius:8px; color:inherit; font:inherit;
+          cursor:pointer; }
+  .nrow:hover { background:var(--hover); }
+  .nkind { font-size:11px; color:var(--dim); flex:none; }
+  .banner { border:1px solid #e6c68d; background:#fdf6e6; border-radius:8px;
+            padding:10px 12px; margin-bottom:12px; font-size:13px; }
+
+  /* Scene Ripper chips — the Mac's rectangles with the chapter's frame on top */
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+  .chip { width:118px; padding:0 0 5px; border:2px solid var(--line); border-radius:7px;
+          background:#fff; color:inherit; font:inherit; cursor:pointer;
+          overflow:hidden; text-align:center; }
+  .chip img, .chip .nothumb { width:100%; aspect-ratio:4/3; object-fit:cover;
+                              display:block; background:var(--img); }
+  /* A scene START is the thing you're looking for, so it gets the colour. */
+  .chip.on { border-color:var(--sel); background:#e7f0ff; }
+  .chip.off { opacity:.4; }
+  .cnum { display:inline-block; font-size:11px; color:var(--dim); margin-top:4px; }
+  .chip.on .cnum { color:var(--sel); }
+  .cdur { display:block; font-size:10px; color:var(--dim); }
+  .cname2 { display:block; font-size:10px; padding:0 4px; overflow:hidden;
+            text-overflow:ellipsis; white-space:nowrap; color:var(--dim); }
+  .ngroup { font-size:12px; color:var(--dim); margin:12px 0 6px; }
+  .ngroup:first-child { margin-top:0; }
+  .qjob { padding:10px; margin-bottom:8px; background:var(--sunk);
+          border:1px solid var(--line); border-radius:8px; }
+  .bar { height:4px; border-radius:2px; background:var(--chip); margin-top:6px;
+         overflow:hidden; }
+  .bar > i { display:block; height:100%; background:var(--sel); }
+  .res { display:block; width:100%; text-align:left; padding:10px 12px; margin-bottom:6px;
+         background:var(--sunk); border:1px solid var(--line); border-radius:8px;
+         color:var(--fg); font:inherit; cursor:pointer; }
+  .res:hover { background:var(--hover); }
+
+  /* Poster swipe deck */
+  .deck { position:relative; overflow:hidden; border-radius:10px; touch-action:pan-y; }
+  .deck .track { display:flex; transition:transform .28s ease; }
+  .deck .track img { width:100%; flex:none; aspect-ratio:.72; object-fit:cover;
+                     background:var(--img); display:block; }
+
+  /* Performers mode. Deliberately the SAME row shape as the films above it —
+     picture, then a name with one small grey fact under it. It was a centred
+     column, which in a list of horizontal rows reads as a different control
+     rather than the same list showing something else. */
+  .performer-row { display:flex; gap:9px; align-items:center; padding:6px; width:100%;
+                   background:none; border:0; color:inherit; font:inherit; text-align:left;
+                   cursor:pointer; border-radius:7px; }
+  .performer-row:hover { background:var(--hover); }
+  .performer-face { width:38px; height:38px; flex:none; border-radius:50%;
+                    background:var(--chip); object-fit:cover; display:grid;
+                    place-items:center; font-size:18px; }
+  .performer-name { font-size:12.5px; }
+  .performer-films { font-size:10.5px; color:var(--dim); }
+  /* The performer's own page, as a TAP. It was on right-click, mirroring the Mac's
+     context menu — which on the device this page exists for is no gesture at
+     all, so the link was unreachable exactly where it shipped. */
+  .performer-iafd { flex:none; margin-left:auto; padding:4px 7px; border-radius:6px;
+                    background:none; border:0; color:var(--sel); font:inherit;
+                    font-size:13px; cursor:pointer; }
+  .performer-iafd:hover { background:var(--chip); }
+
+  /* DVDs / Performers — one segmented control, the way the Mac's picker reads,
+     rather than two buttons that happen to sit together. */
+  .seg { display:flex; border:1px solid var(--line); border-radius:7px; overflow:hidden;
+         flex:1; }
+  .seg button { flex:1; padding:5px 8px; font-size:12px; background:var(--bg); border:0;
+                border-right:1px solid var(--line); color:var(--fg); cursor:pointer; }
+  .seg button:last-child { border-right:0; }
+  .seg button.on { background:var(--sel); color:#fff; }
+  .dots3 { flex:none; padding:5px 9px; font-size:13px; border-radius:7px;
+           border:1px solid var(--line); background:var(--bg); color:var(--fg);
+           cursor:pointer; }
+  .dots3:hover { background:var(--hover); }
+
+  /* Favourite Scenes grid. */
+  .fav-grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr));
+              margin-bottom:16px; }
+  .viacredit { color:var(--dim); font-size:10px; }
+
+  .back { display:none; }
+  @media (max-width: 820px) {
+    #app { grid-template-columns:1fr; }
+    #sidebar { border-right:none; }
+    body.viewing #sidebar { display:none; }
+    body:not(.viewing) #detail { display:none; }
+    .back { display:inline-flex; align-items:center; gap:5px; background:none; border:none;
+            color:var(--sel); font-size:14px; cursor:pointer; padding:14px 20px 0; }
+    .dhead { grid-template-columns:minmax(0,1fr);
+             grid-template-areas:"cover" "meta" "cast";
+             gap:14px; padding-top:12px; }
+    /* The poster SHRINKS — `narrowHeader` on the Mac does exactly this (150 pt
+       of artwork, centred, everything else full width under it). At 92% of a
+       phone it was 480 pt tall: a whole screen of artwork before the title,
+       and what you came to the page for below all of it. */
+    .covercol .deck, .covercol .cover { width:min(190px,52%); margin-inline:auto; }
+    .dmeta h2 { font-size:21px; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="sidebar">
+    <div class="sbhead">
+      <div class="sbtitle"><h1>Library</h1><span class="count" id="count"></span></div>
+      <input type="search" id="q" placeholder="Title, performer, 60fps, interlaced…" autocomplete="off">
+      <div class="sbrow">
+        <select id="sort">
+          <option value="name">Name</option>
+          <option value="added">Date Added</option>
+          <option value="modified">Date Modified</option>
+        </select>
+        <label class="toggle"><input type="checkbox" id="blur"> Blur</label>
+      </div>
+      <div class="sbrow">
+        <div class="seg">
+          <button id="dvdsToggle">DVDs</button>
+          <button id="performersToggle">Performers</button>
+        </div>
+        <button class="dots3" id="favoritesBtn" title="Favourite Scenes">&#8943;</button>
+      </div>
+    </div>
+    <div id="list"></div>
+  </div>
+  <div id="detail"><div class="empty" id="empty">Loading…</div></div>
+</div>
+
+<!-- One playback path, not two. The bare player dialog that used to live here
+     went dead the moment play() started opening the scene sheet — and a video
+     you can only watch, with no name, no cast and no heart, was the lesser
+     half of it anyway. Files-browser videos come through the same sheet. -->
+<dialog id="sceneDetails">
+  <div class="head"><button class="x" id="sdclose">&times;</button></div>
+  <div class="body" id="sdbody" style="max-width:min(900px,88vw)"></div>
+</dialog>
+
+<dialog id="lightbox"><img id="lbimg" alt=""></dialog>
+
+<button class="qbtn" id="qbtn">Queue</button>
+<button class="qbtn bell" id="bbtn" hidden>&#9873; <span id="bcount"></span></button>
+
+<dialog id="queue">
+  <div class="head"><strong>Queue</strong><button class="x" id="qclose">&times;</button></div>
+  <div class="body" id="qbody" style="min-width:min(460px,88vw)"></div>
+</dialog>
+
+<dialog id="bell">
+  <div class="head"><strong>Needs Attention</strong><button class="x" id="bclose">&times;</button></div>
+  <div class="body" id="bbody" style="min-width:min(460px,88vw)"></div>
+</dialog>
+
+<dialog id="ripper">
+  <div class="head"><strong id="rtitle">Scene Ripper</strong><button class="x" id="rclose">&times;</button></div>
+  <div class="body" id="rbody" style="width:min(900px,92vw)"></div>
+</dialog>
+
+<dialog id="finder">
+  <div class="head"><strong id="ftitle">Find Metadata</strong><button class="x" id="fclose">&times;</button></div>
+  <div class="body" style="min-width:min(460px,88vw)">
+    <div style="display:flex; gap:8px; margin-bottom:12px">
+      <input type="search" id="fq" placeholder="Title to search" style="flex:1">
+      <button class="btn primary" id="fgo">Search</button>
+    </div>
+    <div id="fres"><p class="muted">The Mac runs the search with its own browser session, then imports whichever you pick.</p></div>
+  </div>
+</dialog>
+
+<dialog id="favorites">
+  <div class="head"><strong>Favourite Scenes</strong><button class="x" id="favclose">&times;</button></div>
+  <div class="body" style="min-width:min(720px,88vw)">
+    <div id="favbody"></div>
+    <div id="favpager" style="display:flex;justify-content:center;gap:12px;margin-top:12px;align-items:center;"></div>
+  </div>
+</dialog>
+
+<script>
+// The token rides in the URL Settings hands out; every request reuses whatever
+// opened this page. Nothing is stored on the device except view preferences.
+const token = new URLSearchParams(location.search).get('token') || '';
+// `key` because not every route is addressed by path: /headshot takes a NAME,
+// since headshots live outside the library and are looked up rather than
+// located. Defaulting it keeps every existing caller unchanged.
+const api = (route, value, key = 'path') =>
+  route + '?token=' + encodeURIComponent(token) +
+  (value ? '&' + key + '=' + encodeURIComponent(value) : '');
+
+const esc = s => String(s).replace(/[&<>"]/g,
+  c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+const size = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB';
+const when = t => t ? new Date(t * 1000).toLocaleDateString() : '';
+
+let projects = [], current = null, coverIndex = 0;
+
+// Explicit lookups, not the implicit id-as-global. `blur` silently resolved to
+// window.blur() — a native function — so addEventListener threw, killed the
+// rest of the top-level script, and the checkbox quietly did nothing. Same trap
+// waits on name, top, length, status.
+const el = id => document.getElementById(id);
+const q = el('q'), sortSel = el('sort'), blurToggle = el('blur'), countEl = el('count');
+const listEl = el('list'), detailEl = el('detail'), emptyEl = el('empty');
+const lightbox = el('lightbox'), lbimg = el('lbimg');
+
+blurToggle.checked = localStorage.getItem('blur') === '1';
+sortSel.value = localStorage.getItem('sort') || 'name';
+
+async function reload() {
+  try {
+    const r = await fetch(api('/library'));
+    if (!r.ok) throw r.status;
+    projects = (await r.json()).projects || [];
+    renderList();
+    // A link straight to a title works: the list has to exist first, so the
+    // route is applied here rather than at parse time.
+    applyRoute();
+    // Conditions are derived from the same projects that just loaded, so the
+    // badge can never disagree with the list under it.
+    loadNotices();
+  } catch (e) {
+    emptyEl.textContent = e === 401
+      ? 'Bad token: copy the link again from the Mac.'
+      : 'Could not reach the library (' + e + ').';
+  }
+}
+reload();
+
+q.addEventListener('input', renderList);
+sortSel.addEventListener('change', () => {
+  localStorage.setItem('sort', sortSel.value); renderList();
+});
+blurToggle.addEventListener('change', () => {
+  localStorage.setItem('blur', blurToggle.checked ? '1' : '0'); renderList(); renderDetail();
+});
+
+// Same matching rules as DVDProject.matches(term:): the class terms compare
+// exactly, because a substring search over the blob false-positives — "poison"
+// contains "iso", and a disc summary can name both interlaced and progressive.
+function matches(p, term) {
+  switch (term) {
+    case '60fps': case '30fps':          return p.fpsClass === term;
+    case 'interlaced': case 'progressive': return p.scanClass === term;
+    case 'iso': case 'video_ts':         return p.sourceTerm === term;
+    case 'exported':                     return p.exported;
+    case 'needs-mp4':                    return p.awaitingExport;
+    case 'no-scenes':                    return !p.scenes.length;
+  }
+  return [p.title, p.studio, p.collection, (p.performers || []).join(' '),
+          (p.tags || []).join(' '), (p.cast || []).join(' ')]
+    .join(' ').toLowerCase().includes(term);
+}
+
+function visible() {
+  const term = q.value.trim().toLowerCase();
+  const list = term ? projects.filter(p => matches(p, term)) : projects.slice();
+  const key = sortSel.value;
+  list.sort((a, b) => key === 'name'
+    ? a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
+    : (b[key] || 0) - (a[key] || 0));
+  return list;
+}
+
+function renderList() {
+  const list = visible();
+  countEl.textContent = list.length + (list.length === 1 ? ' title' : ' titles');
+  const frag = document.createDocumentFragment();
+  // Collections group under a heading, the way the Mac sidebar groups them —
+  // but only when not searching, or the headings fragment the results.
+  const grouping = !q.value.trim() && sortSel.value === 'name';
+  let lastGroup = null;
+  for (const p of list) {
+    const group = grouping ? (p.collection || '') : '';
+    if (grouping && group !== lastGroup) {
+      lastGroup = group;
+      if (group) {
+        const h = document.createElement('div');
+        h.className = 'group';
+        h.textContent = group;
+        frag.appendChild(h);
+      }
+    }
+    const row = document.createElement('div');
+    row.className = 'row' + (current && current.folder === p.folder ? ' on' : '');
+    const thumb = p.cover
+      ? '<img class="rthumb' + (blurToggle.checked ? ' blur' : '') + '" loading="lazy" alt="" src="'
+        + api('/cover', p.cover) + '">'
+      : '<div class="rthumb"></div>';
+    row.innerHTML = thumb +
+      '<div style="min-width:0"><div class="rname">' + esc(p.title) + '</div>' +
+      '<div class="rsub">'
+        + (p.organized ? '<span class="rowtick" title="Organized">&#10003;</span> ' : '')
+        + esc(subtitle(p)) + '</div></div>';
+    row.onclick = () => select(p);
+    frag.appendChild(row);
+  }
+  listEl.replaceChildren(frag);
+}
+
+// The Mac's row leads with the YEAR — the one fact that separates two discs
+// sharing a title, and the reason its row shows that instead of a truncated
+// cast list. What follows it is this page's own addition: on a phone the next
+// question after "which of these is it" is "is there anything to play".
+function subtitle(p) {
+  const bits = [];
+  if (p.year) bits.push(String(p.year));
+  if (p.scenes.length) bits.push(p.scenes.length + (p.scenes.length === 1 ? ' scene' : ' scenes'));
+  else if (p.masters) bits.push(p.masters + ' master' + (p.masters === 1 ? '' : 's') + ' · needs MP4');
+  else if (!p.year) bits.push(p.sourceBadge || 'no source');
+  return bits.join(' · ');
+}
+
+// ---- Routes ----
+var pushed = 0;
+// The page is one document, so without this the browser's Back button leaves
+// the library entirely instead of returning to the list — the only "back" a
+// phone user reaches for. A title is #<key>, the list is no hash, and the
+// in-page back button calls history.back() so both do exactly the same thing.
+// It also makes a title linkable: the token stays in the query string, the
+// key lives in the fragment.
+function select(p, push) {
+  current = p;
+  coverIndex = 0;
+  document.body.classList.add('viewing');
+  renderList();
+  renderDetail();
+  detailEl.scrollTop = 0;
+  const hash = '#' + encodeURIComponent(p.key);
+  if (push !== false && location.hash !== hash) {
+    pushed++;
+    history.pushState({ key: p.key }, '', location.pathname + location.search + hash);
+  }
+}
+
+/// What the in-page back arrow does. history.back() only if WE put the list
+/// behind us — open a title link cold and there is no list entry, so going
+/// back would leave the library for whatever the phone was showing before.
+function backToList() {
+  if (pushed > 0) { pushed--; history.back(); } else { goList(); }
+}
+
+/// Back to the list. Pushes only when we're on a title, so repeated taps
+/// can't stack empty entries you then have to press Back through.
+function goList(push) {
+  document.body.classList.remove('viewing');
+  if (push !== false && location.hash) {
+    pushed++;
+    history.pushState({}, '', location.pathname + location.search);
+  }
+}
+
+/// Apply whatever the URL currently says. Never pushes — this IS the
+/// response to a navigation.
+function applyRoute() {
+  const key = location.hash ? decodeURIComponent(location.hash.slice(1)) : '';
+  if (!key) { document.body.classList.remove('viewing'); return; }
+  const hit = projects.find(p => p.key === key);
+  if (hit) select(hit, false);
+  else document.body.classList.remove('viewing');
+}
+
+/// `pushed` (declared above) counts entries THIS page created — history.length
+/// also counts pages the browser visited before the library was opened.
+window.addEventListener('popstate', () => { if (pushed > 0) pushed--; applyRoute(); });
+
+// Clicking a pill drives the search box, exactly like the Mac's pills drive
+// viewModel.librarySearch.
+function filterBy(term) {
+  q.value = term;
+  goList();
+  // Back to films. The result of tapping a performer IS a list of films, so
+  // leaving the segment on Performers left the control describing something
+  // other than what was under it — and the search box, which filters films,
+  // was then typing into a list of faces.
+  setMode('dvds');
+}
+
+function pill(label, term, tone) {
+  if (!term) return '<span class="pill plain">' + esc(label) + '</span>';
+  return '<button class="pill' + (tone ? ' ' + tone : '') + '" data-term="' + esc(term) + '">'
+    + esc(label) + '</button>';
+}
+
+// ---- Starring ----
+// Faces, not a comma-joined line: a heart on the preferred ones, and every
+// name a filter. It sits UNDER THE POSTER, where the Mac moved it — a cast
+// describes the box, not the work, and beside the title it read as a strip of
+// faces attached to nothing.
+const FACE_LIMIT = 8;   // ProjectDetailView.castRowLimit — two rows of four
+
+function faces(names, pics, pref) {
+  return '<div class="cast">' + names.map(n =>
+    '<button class="face" data-cast="' + esc(n) + '" title="' + esc(n) + '">'
+    + '<span class="wrap">'
+    + (pics.has(n)
+        ? '<img class="' + (blurToggle.checked ? 'blur' : '') + '" loading="lazy" alt=""'
+          + ' src="' + api('/headshot', n, 'name') + '">'
+        : '<span class="noface">&#128100;</span>')
+    + (pref.has(n.toLowerCase()) ? '<span class="heart">&#10084;&#65039;</span>' : '')
+    + '</span>'
+    + '<span class="cname">' + esc(n) + '</span></button>').join('') + '</div>';
+}
+
+function starringBox(p) {
+  const women = p.cast || [], men = p.alsoStarring || [];
+  if (!women.length && !men.length) return '';
+  const pics = new Set(p.castPics || []);
+  const pref = new Set((p.preferred || []).map(n => n.toLowerCase()));
+  let body = faces(women.slice(0, FACE_LIMIT), pics, pref);
+  if (women.length > FACE_LIMIT) {
+    body += '<details class="more"><summary>+' + (women.length - FACE_LIMIT) + ' more</summary>'
+          + faces(women.slice(FACE_LIMIT), pics, pref) + '</details>';
+  }
+  // The men come AFTER the women, because that is how these credits read —
+  // not instead of them. Folded, because the name you are checking is usually
+  // one of the women.
+  if (men.length) {
+    body += '<details class="more"><summary>Also Starring (' + men.length + ')</summary>'
+          + faces(men, pics, pref) + '</details>';
+  }
+  return '<div class="box inline"><div class="boxhead">Starring</div>'
+       + '<div class="boxbody">' + body + '</div></div>';
+}
+
+function renderDetail() {
+  const d = detailEl;
+  const p = current;
+  if (!p) { d.innerHTML = '<div class="empty">Pick a title.</div>'; return; }
+
+  const art = p.artwork && p.artwork.length ? p.artwork : (p.cover ? [p.cover] : []);
+  if (coverIndex >= art.length) coverIndex = 0;
+
+  let pills = '';
+  if (p.sourceBadge) pills += pill(p.sourceBadge, p.sourceTerm);
+  if (p.fpsClass) pills += pill(p.fpsClass, p.fpsClass, p.fpsClass === '60fps' ? 'green' : '');
+  if (p.scanClass) pills += pill(p.scanClass === 'interlaced' ? 'Interlaced' : 'Progressive',
+                                 p.scanClass, p.scanClass === 'interlaced' ? 'orange' : '');
+  if (p.fieldCadence === 'telecine') pills += pill('Film 24p', '');
+  if (p.exported) pills += pill('Exported', 'exported', 'green');
+  else if (p.awaitingExport) pills += pill('Needs MP4', 'needs-mp4', 'orange');
+  if (p.organized) pills += pill('Organized', '');
+
+  let html = '<button class="back" id="back">&#8249; Library</button><div class="dhead">';
+  html += '<div class="covercol">';
+  // A swipe deck rather than one <img>: every artwork sits side by side and
+  // the track slides, so a drag on a phone moves between them the way a photo
+  // gallery does. Tapping still opens the lightbox.
+  html += art.length
+    ? '<div class="deck" id="deck"><div class="track" id="track">'
+      + art.map(a => '<img class="' + (blurToggle.checked ? 'blur' : '') + '" loading="lazy" alt="" src="'
+                     + api('/cover', a) + '">').join('')
+      + '</div></div>'
+    : '<div class="cover"></div>';
+  if (art.length > 1) {
+    html += '<div class="dots">' + art.map((_, i) =>
+      '<button class="dot' + (i === coverIndex ? ' on' : '') + '" data-i="' + i + '"></button>'
+    ).join('') + '</div>';
+  }
+  html += '</div>';
+  // Its own grid cell, not a child of the poster column: the two layouts want
+  // it in different places relative to the title, and the grid decides which.
+  html += '<div class="castcol">' + starringBox(p) + '</div>';
+  html += '<div class="dmeta"><h2>' + esc(p.title)
+        + (p.organized ? ' <span class="orgtick" title="Folder is organized">&#10003;</span>' : '')
+        + '</h2>';
+  // Preferred names only. The full cast is in Metadata; this line is for the
+  // people being tracked, so it stays short enough to actually read.
+  const who = (p.preferred || []).join(', ');
+  const rel = [p.year || null, p.studio || null].filter(Boolean).join(' · ');
+  if (who) html += '<div class="performers preferred">' + esc(who) + '</div>';
+  if (rel) html += '<div class="performers">' + esc(rel) + '</div>';
+  html += '<div class="pills">' + pills + '</div>';
+  // The Mac's own steps, same names and same work — this page only names the
+  // step. But its identity column shows them as a 2x2 of small tiles beside a
+  // poster, and a phone stacks them: nine full-width buttons, a whole screen
+  // of admin between you and the scenes you opened the title to watch.
+  //
+  // So the Mac's HIERARCHY is what gets mirrored, not its pixel layout. One
+  // prominent action, exactly as there, and the rest folded — with the count
+  // on the summary so nothing has silently gone missing.
+  const more = [
+        '<button class="btn" data-step="tidy">Tidy</button>',
+        '<button class="btn" data-step="scan">Scan Disc</button>',
+        '<button class="btn" data-step="scrape-all">Scrape All</button>',
+        '<button class="btn" id="doFind">Find Metadata'
+          + (p.noBreakdown ? ' &#9888;' : '') + '</button>',
+        '<button class="btn" data-step="scenes">Detect Scenes</button>',
+        '<button class="btn" data-step="rip-all">Rip All Titles</button>',
+        '<button class="btn" data-step="rip-title">Rip Main Title</button>',
+        '<button class="btn" id="doRipper">Scene Ripper&hellip;</button>',
+        p.masters ? '<button class="btn" data-step="encode">Encode ' + p.masters
+                    + ' to MP4</button>' : '',
+        '<button class="btn" id="doRename">Rename&hellip;</button>',
+  ].filter(Boolean);
+  html += '<div class="actions">'
+        + '<button class="btn primary" data-step="full">Organize</button></div>'
+        // Left open when the metadata is the thing that needs doing — the
+        // banner above says so, and the button that fixes it would be hidden.
+        + '<details class="more"' + (p.noBreakdown || p.metadataIssue ? ' open' : '') + '>'
+        + '<summary>Manage (' + more.length + ')</summary>'
+        + '<div class="actions">' + more.join('') + '</div></details>';
+  html += '</div></div>';   // .dmeta, then .dhead
+
+  // Boxes are built as named pieces and emitted in the MAC'S order — Cast,
+  // Source, Scenes, Scene Plan, then the reference material. Same page, same
+  // sequence, so a thing you looked at on the Mac is in the same place here.
+  // (Named pieces for the swiftc reason too: one expression this wide is what
+  // makes it give up with "unable to type-check in reasonable time".)
+
+  // Two banners the Mac shows above everything: things the app worked out and
+  // could NOT resolve on its own. A bare warning triangle on a button says
+  // something is wrong; this says what, which is the difference between a
+  // nag and an instruction.
+  let banners = '';
+  if (p.metadataIssue) {
+    banners += '<div class="banner"><b>Metadata needs you</b>'
+             + '<div class="rsub">' + esc(p.metadataIssue) + '</div></div>';
+  } else if (p.noBreakdown) {
+    banners += '<div class="banner"><b>No scene breakdown</b>'
+             + '<div class="rsub">Rip names come from it. Run Find Metadata.</div></div>';
+  }
+
+  const sourceBox = '<div class="box"><div class="boxhead">Source</div>'
+        + '<div class="boxbody" id="srcbody"><span class="muted">Loading discs…</span></div></div>';
+
+  // Scenes — cards with a frame, like the Mac's SceneRowView. A list of filenames
+  // tells you what a scene is CALLED, the thing you least need when you're
+  // deciding which one to watch.
+  let scenesBox = '<div class="box"><div class="boxhead">Scenes</div><div class="boxbody">';
+  if (p.scenes.length) {
+    scenesBox += '<div class="scenegrid">' + p.scenes.map((s, i) =>
+      // data-path as well as the index: the scene sheet's heart has to find
+      // the card behind it to repaint the star, and it knows the path.
+      '<button class="scard" data-scene="' + i + '" data-path="' + esc(s.path) + '">'
+      + '<img loading="lazy" alt="" class="' + (blurToggle.checked ? 'blur' : '') + '"'
+      + ' src="' + api('/scene-thumb', s.path) + '">'
+      + '<span class="splay">&#9654;</span>'
+      // Both ways a scene is a favourite, drawn identically — that is the Mac's
+      // rule, not an oversight: a disc where every scene stars somebody you
+      // starred should look like it. Which way it got here is in the tooltip,
+      // because only the explicit one can be un-hearted.
+      + (s.favourite || s.favouriteVia
+         ? '<span class="sfav" title="' + esc(s.favourite ? 'A favourite'
+              : 'Stars ' + s.favouriteVia) + '">&#9733;</span>' : '')
+      + '<span class="sinfo"><span class="sname">' + esc(s.name) + '</span>'
+      + '<span class="rsub">' + size(s.bytes) + '</span></span></button>').join('')
+      + '</div>';
+  } else if (p.masters) {
+    scenesBox += '<div class="muted">' + p.masters + ' lossless master'
+      + (p.masters === 1 ? '' : 's') + ' ripped, none encoded to MP4 yet.</div>'
+      + '<div class="note">Masters are MKV, which neither this browser nor the iOS app can play.</div>';
+  } else {
+    scenesBox += '<div class="muted">Nothing ripped yet.</div>';
+  }
+  scenesBox += '</div></div>';
+
+  // What the Scene Ripper decided, which is what a rip will actually cut.
+  // Hidden entirely until loadPlan finds a plan — most discs have none.
+  const planBox = '<div class="box" id="planbox" hidden><div class="boxhead">Scene Plan</div>'
+        + '<div class="boxbody" id="planbody"></div></div>';
+
+  // Screens/, Pics/, Photos/ — whichever the Mac says holds pictures. Hidden
+  // until loadImages finds one, for the same reason as the plan: most projects
+  // have none, and an empty box is a section that reads as broken.
+  const imagesBox = '<div class="box" id="imgbox" hidden><div class="boxhead" id="imghead">Images</div>'
+        + '<div class="boxbody" id="imgbody"></div></div>';
+
+  let breakdownBox = '';
+  if (p.breakdown && p.breakdown.length) {
+    breakdownBox = '<div class="box"><div class="boxhead">Scene Breakdown</div><div class="boxbody">'
+      + p.breakdown.map(s =>
+          '<div class="kv"><b>Scene ' + s.number + '</b><span>'
+          + esc(s.detail || s.performer) + '</span></div>').join('')
+      + '</div></div>';
+  }
+
+  // What the header claims and the summary line Scan Disc wrote into
+  // metadata.md.
+  let metaBox = '';
+  if (p.mainTitleVideo || p.discSummary || p.added) {
+    metaBox = '<div class="box"><div class="boxhead">Metadata</div><div class="boxbody">'
+      + (p.mainTitleVideo ? '<div class="kv"><b>Main title</b><span>' + esc(p.mainTitleVideo) + '</span></div>' : '')
+      + (p.fieldCadenceDetail ? '<div class="kv"><b>Measured</b><span>' + esc(p.fieldCadenceDetail) + '</span></div>' : '')
+      + (p.discSummary ? '<div class="kv"><b>Disc</b><span>' + esc(p.discSummary) + '</span></div>' : '')
+      + (p.added ? '<div class="kv"><b>Added</b><span>' + when(p.added) + '</span></div>' : '')
+      + '</div></div>';
+  }
+
+  // Files last, as on the Mac. Collapsed until asked for: the listing is an
+  // SMB read, and most visits to a title are not about its file layout.
+  const filesBox = '<div class="box"><div class="boxhead">Files</div>'
+        + '<div class="boxbody"><div id="filetree"></div>'
+        + '<button class="btn" id="doFiles">Browse folder</button></div></div>';
+
+  // The MAC'S order, which changed when its detail pane did: Scenes directly
+  // under the pills, then what the ripper decided, then the reference material,
+  // with Source second-to-last and Files last. Source used to lead — it is a
+  // thing you look up occasionally, and it was sitting where the scenes are.
+  // Cast is not in this list any more; it is under the poster.
+  html += banners + scenesBox + planBox + imagesBox + breakdownBox + sourceBox + metaBox + filesBox;
+
+  d.innerHTML = html;
+
+  const back = document.getElementById('back');
+  if (back) back.onclick = backToList;
+  // A face filters the library by that performer, exactly as their name pill
+  // does on the Mac — the reason you clicked them is to see what else they're in.
+  d.querySelectorAll('.face[data-cast]').forEach(b => {
+    b.onclick = () => filterBy(b.dataset.cast);
+  });
+  d.querySelectorAll('.pill[data-term]').forEach(b => {
+    b.onclick = () => filterBy(b.dataset.term);
+  });
+  d.querySelectorAll('.dot').forEach(b => {
+    b.onclick = () => { coverIndex = +b.dataset.i; if (window.syncDots) window.syncDots(); };
+  });
+  wireDeck(art);
+  const LABEL = { full: 'Organize', tidy: 'Tidy', scan: 'Scan Disc', scenes: 'Detect Scenes',
+                  'rip-all': 'Rip All Titles', 'rip-title': 'Rip Main Title', encode: 'Encode',
+                  'scrape-all': 'Scrape All' };
+  d.querySelectorAll('[data-step]').forEach(b => {
+    b.onclick = () => runStep(b.dataset.step, LABEL[b.dataset.step] || b.dataset.step);
+  });
+  const fnd = document.getElementById('doFind');
+  if (fnd) fnd.onclick = openFinder;
+  const ren = document.getElementById('doRename');
+  if (ren) ren.onclick = async () => {
+    const name = prompt('Rename folder. This drives title, metadata and organize:', p.title);
+    if (!name || name === p.title) return;
+    try { await post('/step', { key: p.key, step: 'rename', name }); toast('Renamed'); await reload(); }
+    catch (e) { toast('Rename failed: ' + e.message, 5000); }
+  };
+  const fls = document.getElementById('doFiles');
+  if (fls) fls.onclick = () => { fls.remove(); renderTree(p); };
+  const rip = document.getElementById('doRipper');
+  if (rip) rip.onclick = () => openRipper(p);
+  loadTitles(p);
+  loadPlan(p);
+  loadImages(p, '');
+  d.querySelectorAll('.scard').forEach((b, i) => {
+    const scene = p.scenes[+b.dataset.scene];
+    b.dataset.path = scene.path;
+    b.onclick = () => play(scene);
+  });
+}
+
+// ---- Source: discs and their titles ----
+// Fetched per project rather than shipped with /library: a scan is lazy, most
+// projects have never been read, and 300 chapter lists would be most of a
+// megabyte nobody asked for.
+const hhmm = s => {
+  s = Math.round(s || 0);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
+};
+
+// ---- Images ----
+// Screens/, Pics/, Photos/ — the Mac decides which folders those are, this
+// draws what it is handed. A flow of same-height thumbnails, never a grid of
+// equal cells: see the .imgflow comment for the contact sheet that settled it.
+
+// Split out from the fetch so it can be run against fixtures. A renderer that
+// only exists inside an async handler is a renderer nothing can check.
+function renderImages(folders, sub) {
+  if (!folders || !folders.length) return null;
+  const inside = !!sub;
+  return folders.map((f, fi) => {
+    // Which folder and which picture within it, as two integers. NOT the paths
+    // themselves: `esc` does not escape an apostrophe, and this library has
+    // filenames with one in — a JSON array of paths in an attribute breaks out
+    // of it on the first "Rollin N' Thunder". Indices can't.
+    const pics = (f.entries || []).filter(e => !e.dir);
+    const tiles = (f.entries || []).map(e => e.dir
+      ? '<button class="imgfolder" data-sub="' + esc(e.sub) + '">'
+        + '<span style="font-size:18px">&#128193;</span><span>' + esc(e.name) + '</span></button>'
+      : '<img loading="lazy" class="imgpic' + (blurToggle.checked ? ' blur' : '')
+        + '" alt="' + esc(e.name) + '" title="' + esc(e.name) + '"'
+        + ' data-f="' + fi + '" data-i="' + pics.indexOf(e) + '"'
+        + ' src="' + api('/cover', e.path) + '">').join('');
+    return (inside ? '<button class="imgback" data-sub="">&#8249; Back</button>' : '')
+      + (folders.length > 1 || inside ? '<div class="rsub">' + esc(f.name) + '</div>' : '')
+      + '<div class="imgflow">' + (tiles || '<span class="muted">Empty</span>') + '</div>';
+  }).join('<div style="height:12px"></div>');
+}
+
+async function loadImages(p, sub) {
+  const box = el('imgbody');
+  if (!box) return;
+  let d;
+  try {
+    const r = await fetch(api('/images') + '&key=' + encodeURIComponent(p.key)
+                          + (sub ? '&sub=' + encodeURIComponent(sub) : ''));
+    if (!r.ok) throw new Error(await r.text());
+    d = await r.json();
+  } catch (e) { return; }              // no pictures is the common case, not an error
+  if (current && current.key !== p.key) return;    // moved on while we waited
+  const html = renderImages(d.folders, sub);
+  if (!html) return;
+  el('imgbox').hidden = false;
+  box.innerHTML = html;
+  box.querySelectorAll('.imgfolder, .imgback').forEach(b => {
+    b.onclick = () => loadImages(p, b.dataset.sub);
+  });
+  box.querySelectorAll('.imgpic').forEach(img => {
+    img.onclick = () => {
+      const pics = (d.folders[+img.dataset.f].entries || []).filter(e => !e.dir);
+      openLightbox(pics.map(e => e.path), +img.dataset.i);
+    };
+  });
+}
+
+// What a title IS, and the control that changes it — one thing, as on the Mac.
+//
+// The options are the Mac's list, handed over in the payload. The page does not
+// know what a Bonus Scene is or which kinds get ripped; it shows eleven strings
+// and posts back whichever one was picked.
+function kindPicker(t, kinds) {
+  const opts = (kinds || []).map(k =>
+    '<option value="' + esc(k.value) + '"' + (k.value === t.kind ? ' selected' : '') + '>'
+    + esc(k.label) + '</option>').join('');
+  // No options means an old Mac answering a new page. Fall back to the label
+  // rather than rendering an empty menu that silently sets nothing.
+  if (!opts) return '<span class="pill plain">' + esc(t.kindLabel || t.kind || '') + '</span>';
+  return '<select class="kindsel ' + esc(t.kind) + '" data-title="' + t.index
+    + '" data-was="' + esc(t.kind) + '" title="What this title is. Changing it changes'
+    + ' what its outputs are called, and Ignore hides it.">' + opts + '</select>';
+}
+
+async function loadTitles(p) {
+  const box = el('srcbody');
+  if (!box) return;
+  try {
+    const r = await fetch(api('/titles') + '&key=' + encodeURIComponent(p.key));
+    if (!r.ok) throw new Error(await r.text());
+    const d = await r.json();
+    if (current && current.key !== p.key) return;   // user moved on while we waited
+    if (d.scanning) { box.innerHTML = '<span class="muted">Scanning the disc…</span>'; return; }
+    if (!d.discs.length) { box.innerHTML = '<span class="muted">No disc in this folder.</span>'; return; }
+    box.innerHTML = d.discs.map((disc, i) => {
+      const head = '<div class="disc' + (disc.active ? ' on' : '') + '" data-disc="' + i + '">'
+        + '<b>' + esc(disc.name) + '</b> <span class="rsub">' + esc(disc.badge)
+        + (disc.scanned ? ' · ' + disc.titles.length + ' title' + (disc.titles.length === 1 ? '' : 's')
+                        : ' · not scanned') + '</span></div>';
+      const rows = disc.titles.map(t =>
+        '<div class="title"' + (t.kind === 'junk' ? ' style="opacity:.55"' : '') + '>'
+        + '<span class="snum">' + t.index + (t.index === disc.main ? '★' : '') + '</span>'
+        + '<span style="flex:1">' + hhmm(t.duration) + ' · ' + t.chapters + ' chapters'
+        // What this title IS, in the Mac's one list — and, as on the Mac, the
+        // pill is also the control that changes it. The options come from the
+        // Mac too (d.kinds), so adding a kind there adds it here.
+        + ' ' + kindPicker(t, d.kinds)
+        + (t.roleReason ? '<div class="rsub">' + esc(t.roleReason) + '</div>' : '')
+        + (t.chapterNames.length ? '<div class="rsub">' + esc(t.chapterNames.slice(0, 4).join(', ')) + '</div>' : '')
+        + '</span></div>').join('');
+      return head + (disc.scanned ? rows : '');
+    }).join('');
+    if (d.error) box.innerHTML += '<div class="note" style="color:var(--warn)">' + esc(d.error) + '</div>';
+    box.querySelectorAll('.kindsel').forEach(sel => {
+      sel.onchange = async () => {
+        const was = sel.dataset.was;
+        try {
+          await post('/title-kind', { key: p.key, title: sel.dataset.title, kind: sel.value });
+          sel.dataset.was = sel.value;
+          // Reload rather than repaint one row: Junk changes what a rip will
+          // even cover, so the whole disc's answer can move.
+          loadTitles(p);
+        } catch (e) {
+          sel.value = was;          // the Mac refused it; don't show it as done
+          toast('Could not set the kind: ' + e.message, 5000);
+        }
+      };
+    });
+  } catch (e) {
+    box.innerHTML = '<span class="muted">Could not read the disc list.</span>';
+  }
+}
+
+// ---- Scene Ripper ----
+// The Mac's chapter picker, with the same model: a chapter is either a scene
+// START or it continues the one before it. Tapping a chip toggles that, the
+// Mac saves it to rip-choices.json, and the scene rows below are recomputed
+// from the Mac's answer — this page never works a boundary out for itself.
+let ripState = { key: null, title: null };
+
+async function openRipper(p, title) {
+  ripState.key = p.key;
+  ripState.title = title === undefined ? null : title;
+  el('rtitle').textContent = 'Scene Ripper: ' + p.title;
+  el('rbody').innerHTML = '<span class="muted">Reading chapters…</span>';
+  el('ripper').showModal();
+  await drawRipper();
+}
+
+async function drawRipper() {
+  const b = el('rbody');
+  let d;
+  try {
+    const r = await fetch(api('/chapters') + '&key=' + encodeURIComponent(ripState.key)
+                          + (ripState.title == null ? '' : '&title=' + ripState.title));
+    if (!r.ok) throw new Error(await r.text());
+    d = await r.json();
+  } catch (e) {
+    b.innerHTML = '<span class="muted">Could not read the chapters.</span>';
+    return;
+  }
+  if (!d.scanned) {
+    b.innerHTML = '<span class="muted">Scan the disc first. The ripper needs its chapters.</span>';
+    return;
+  }
+  if (!d.chapters.length) { b.innerHTML = '<span class="muted">No chapters on this title.</span>'; return; }
+  ripState.title = d.title;
+
+  let h = '<div class="actions">';
+  if ((d.titles || []).length > 1) {
+    h += '<select id="rtitlesel">' + d.titles.map(t =>
+      '<option value="' + t.index + '"' + (t.index === d.title ? ' selected' : '') + '>Title '
+      + t.index + ' · ' + hhmm(t.duration) + ' · ' + t.chapters + ' ch</option>').join('') + '</select>';
+  }
+  h += '<button class="btn" id="rauto">Auto-Detect Scenes</button>'
+     + '<button class="btn primary" id="rgo">Rip ' + d.groups.length + ' scene'
+     + (d.groups.length === 1 ? '' : 's') + '</button></div>';
+  if (!d.thumbsReady) {
+    h += '<div class="note">Some chapter frames aren\'t decoded yet. Run Detect Scenes on the '
+       + 'Mac to fill them in. Chapters without a frame still work, they just show blank.</div>';
+  }
+
+  // Chips. A scene start is marked, and everything after it up to the next
+  // start belongs to that scene — the same reading as the Mac's tinted rows.
+  h += '<div class="chips">' + d.chapters.map(c =>
+    '<button class="chip' + (c.start ? ' on' : '') + (c.ignored ? ' off' : '')
+    + '" data-ch="' + c.index + '">'
+    + (c.hasThumb
+        ? '<img loading="lazy" alt="" class="' + (blurToggle.checked ? 'blur' : '') + '" src="'
+          + api('/thumb') + '&key=' + encodeURIComponent(ripState.key)
+          + '&title=' + d.title + '&chapter=' + c.index + '">'
+        : '<span class="nothumb"></span>')
+    + '<span class="cnum">' + c.index + '</span>'
+    + '<span class="cdur">' + hhmm(c.duration) + '</span>'
+    + (c.name ? '<span class="cname2">' + esc(c.name) + '</span>' : '')
+    + '</button>').join('') + '</div>';
+
+  h += d.groups.length
+    ? '<div class="ngroup">Scenes</div>' + d.groups.map(g =>
+        '<div class="kv"><b>' + esc(g.label) + '</b><span>ch ' + g.from
+        + (g.to > g.from ? '&ndash;' + g.to : '') + ' · ' + hhmm(g.duration)
+        + (g.performer ? ' · ' + esc(g.performer) : '') + '</span></div>').join('')
+    : '<div class="note">No scenes marked. Tap a chapter to start one, or Auto-Detect.</div>';
+  b.innerHTML = h;
+
+  b.querySelectorAll('.chip[data-ch]').forEach(x => {
+    x.onclick = async () => {
+      try {
+        await post('/boundary', { key: ripState.key, title: ripState.title, chapter: x.dataset.ch });
+        await drawRipper();
+      } catch (e) { toast('Could not set that boundary: ' + e.message, 5000); }
+    };
+  });
+  // Only rendered on a multi-title disc, so it may genuinely not be there.
+  const sel = el('rtitlesel');
+  if (sel) sel.onchange = () => { ripState.title = +sel.value; drawRipper(); };
+  el('rauto').onclick = async () => {
+    try { await post('/auto-scenes', { key: ripState.key, title: ripState.title }); await drawRipper(); }
+    catch (e) { toast(e.message, 5000); }
+  };
+  el('rgo').onclick = async () => {
+    try {
+      await post('/rip-scenes', { key: ripState.key, title: ripState.title });
+      el('ripper').close();
+      toast('Rip queued');
+      pollQueue();
+    } catch (e) { toast('Could not queue: ' + e.message, 5000); }
+  };
+}
+
+el('rclose').onclick = () => { el('ripper').close(); reload(); };
+
+// ---- Scene Plan ----
+async function loadPlan(p) {
+  const box = el('planbody'), wrap = el('planbox');
+  if (!box || !wrap) return;
+  try {
+    const r = await fetch(api('/plan') + '&key=' + encodeURIComponent(p.key));
+    if (!r.ok) return;
+    const d = await r.json();
+    if (current && current.key !== p.key) return;
+    if (!d.scenes || !d.scenes.length) return;      // nothing marked up — stay hidden
+    wrap.hidden = false;
+    box.innerHTML = '<div class="planhead rsub">Title ' + d.title + ' · '
+      + d.scenes.length + ' scene' + (d.scenes.length === 1 ? '' : 's')
+      + (d.ignored && d.ignored.length ? ' · ' + d.ignored.length + ' chapter(s) ignored' : '')
+      + '</div><div class="plan">'
+      + d.scenes.map(s =>
+          '<div class="pcard">'
+          + (s.hasThumb
+              ? '<img loading="lazy" alt="" class="' + (blurToggle.checked ? 'blur' : '') + '" src="'
+                + api('/thumb') + '&key=' + encodeURIComponent(p.key)
+                + '&title=' + d.title + '&chapter=' + s.poster + '">'
+              : '<div class="pnothumb">no frame</div>')
+          + '<div class="pinfo"><b>' + esc(s.label) + '</b>'
+          + '<div class="rsub">ch ' + s.from + (s.to > s.from ? '&ndash;' + s.to : '')
+          + ' · ' + hhmm(s.duration) + '</div>'
+          + (s.performer ? '<div class="rsub">' + esc(s.performer) + '</div>' : '')
+          + '</div></div>').join('')
+      + '</div>';
+  } catch (e) { /* no plan is the normal case, not an error worth showing */ }
+}
+
+// ---- Files: one folder at a time ----
+// Which folders are open, and what each of them holds. Keyed by the project so
+// walking away and coming back doesn't re-read the share.
+let treeOpen = new Set(), treeCache = new Map(), treeKey = null;
+
+const IMG = ['jpg', 'jpeg', 'png', 'webp', 'gif'];
+const VID = ['mp4', 'm4v', 'mov'];
+
+async function readDir(key, sub) {
+  const id = sub || '';
+  if (treeCache.has(id)) return treeCache.get(id);
+  const r = await fetch(api('/files') + '&key=' + encodeURIComponent(key)
+                        + '&sub=' + encodeURIComponent(sub || ''));
+  if (!r.ok) throw new Error(await r.text());
+  const d = await r.json();
+  treeCache.set(id, d.entries || []);
+  return d.entries || [];
+}
+
+async function renderTree(p) {
+  const box = el('filetree');
+  if (!box) return;
+  if (treeKey !== p.key) { treeKey = p.key; treeOpen = new Set(); treeCache = new Map(); }
+  // Depth-first over the OPEN folders only — closed ones were never read.
+  async function rows(sub, depth) {
+    let out = [];
+    for (const e of await readDir(p.key, sub)) {
+      const pad = 'style="padding-left:' + (depth * 14) + 'px"';
+      if (e.dir) {
+        const open = treeOpen.has(e.sub);
+        out.push('<button class="frow" ' + pad + ' data-dir="' + esc(e.sub) + '">'
+          + '<span class="fchev">' + (open ? '&#9662;' : '&#9656;') + '</span>'
+          + '<span class="fname">' + esc(e.name) + '</span></button>');
+        if (open) out = out.concat(await rows(e.sub, depth + 1));
+      } else {
+        const kind = VID.includes(e.ext) ? 'vid' : IMG.includes(e.ext) ? 'img' : '';
+        out.push('<button class="frow' + (kind ? ' act' : '') + '" ' + pad
+          + ' data-' + (kind || 'none') + '="' + esc(e.path) + '" data-name="' + esc(e.name) + '">'
+          + '<span class="fchev">' + (kind === 'vid' ? '&#9654;' : kind === 'img' ? '&#9635;' : '&#183;') + '</span>'
+          + '<span class="fname">' + esc(e.name) + '</span>'
+          + '<span class="rsub">' + (e.bytes ? size(e.bytes) : '') + '</span></button>');
+      }
+    }
+    return out;
+  }
+  box.innerHTML = '<span class="muted">Reading…</span>';
+  try {
+    const html = (await rows('', 0)).join('');
+    if (current && current.key !== p.key) return;
+    box.innerHTML = html || '<span class="muted">Empty folder.</span>';
+    box.querySelectorAll('.frow[data-dir]').forEach(b => {
+      b.onclick = () => {
+        const s = b.dataset.dir;
+        treeOpen.has(s) ? treeOpen.delete(s) : treeOpen.add(s);
+        renderTree(p);
+      };
+    });
+    // An MP4 in any folder plays, and any image opens in the lightbox — the
+    // Mac's browser does both, and a file you can't open is a dead row.
+    box.querySelectorAll('.frow[data-vid]').forEach(b => {
+      b.onclick = () => play({ path: b.dataset.vid, name: b.dataset.name });
+    });
+    box.querySelectorAll('.frow[data-img]').forEach(b => {
+      b.onclick = () => openLightbox([b.dataset.img], 0);
+    });
+  } catch (e) {
+    box.innerHTML = '<span class="muted">Could not read this folder.</span>';
+  }
+}
+
+// ---- Activity log ----
+async function showLog() {
+  const b = el('qbody');
+  el('queue').showModal();
+  b.innerHTML = '<p class="muted">Loading…</p>';
+  try {
+    const r = await fetch(api('/log'));
+    const d = await r.json();
+    b.innerHTML = '<div style="margin-bottom:10px"><button class="btn" id="backQueue">← Queue</button></div>'
+      + d.entries.slice().reverse().map(e =>
+        '<div class="logline ' + e.level + '">' + esc(e.message) + '</div>').join('');
+    el('backQueue').onclick = renderQueue;
+  } catch (e) { b.innerHTML = '<p class="muted">Log unavailable.</p>'; }
+}
+
+// ---------------------------------------------------------------------------
+// Remote control. This page decides NOTHING about the work — it names one of
+// the Mac's own steps and the Mac runs it exactly as its own button does, then
+// reports back through /queue. No layout rules, no naming, no chapter logic
+// here, so the two surfaces can't drift into doing the same job differently.
+// Mutations are POST so a drive-by page can't fire them with an <img>.
+async function post(route, params) {
+  const qs = new URLSearchParams({ token, ...params });
+  const r = await fetch(route + '?' + qs, { method: 'POST' });
+  let body = {};
+  try { body = await r.json(); } catch (e) { body = { error: await r.text() }; }
+  if (!r.ok) throw new Error(body.error || ('HTTP ' + r.status));
+  return body;
+}
+
+let toastTimer = null;
+function toast(msg, ms = 3200) {
+  let el = document.querySelector('.toast');
+  if (!el) { el = document.createElement('div'); el.className = 'toast'; document.body.appendChild(el); }
+  el.textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.remove(), ms);
+}
+
+async function runStep(step, label) {
+  if (!current) return;
+  try {
+    await post('/step', { key: current.key, step });
+    toast(label + ' started on the Mac');
+    pollQueue();
+  } catch (e) { toast(label + ' failed: ' + e.message, 5000); }
+}
+
+// ---- Queue: what the Mac is doing, and stopping it ----
+let queueState = { jobs: [], gathered: 0, steps: {} };
+let pollTimer = null;
+
+async function pollQueue() {
+  try {
+    const r = await fetch(api('/queue'));
+    if (!r.ok) return;
+    queueState = await r.json();
+  } catch (e) { return; }
+  const busy = queueState.jobs.length || queueState.gathered
+               || Object.keys(queueState.steps || {}).length;
+  const qbtn = el('qbtn');
+  qbtn.className = 'qbtn' + (busy ? ' busy' : '');
+  qbtn.textContent = busy
+    ? 'Queue · ' + (queueState.jobs.length || Object.keys(queueState.steps || {}).length)
+    : 'Queue';
+  if (el('queue').open) renderQueue();
+  // Poll faster while something is happening; idle polling every 15s is
+  // enough to notice work someone started at the Mac.
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(pollQueue, busy ? 2000 : 15000);
+}
+
+function renderQueue() {
+  const b = el('qbody');
+  let h = '';
+  const steps = Object.entries(queueState.steps || {});
+  if (steps.length) {
+    h += steps.map(([key, v]) =>
+      '<div class="qjob"><div>' + esc(key.split('/').pop()) + ': ' + esc(v.step) + '</div>'
+      + '<div class="bar"><i style="width:' + Math.round((v.progress || 0) * 100) + '%"></i></div></div>'
+    ).join('');
+  }
+  if (queueState.jobs.length) {
+    h += queueState.jobs.map(j =>
+      '<div class="qjob"><div style="display:flex;gap:8px;align-items:center">'
+      + '<span style="flex:1">' + esc(j.name) + '</span>'
+      + '<button class="btn danger" data-cancel="' + j.id + '">'
+      + (j.running ? 'Stop' : 'Remove') + '</button></div>'
+      + '<div class="rsub">' + esc(j.message || '') + '</div>'
+      + (j.running ? '<div class="bar"><i style="width:' + Math.round(j.progress * 100) + '%"></i></div>' : '')
+      + '</div>').join('');
+  }
+  if (queueState.gathered) h += '<p class="muted">' + queueState.gathered + ' rip(s) gathered, not started.</p>';
+  if (!h) h = '<p class="muted">Idle. Nothing is ripping or encoding.</p>';
+
+  // The backlog is a standing answer about the library, not queued work, so it
+  // gets its own block and its own button — folding it into Clear Queue would
+  // make Clear mean two different things.
+  if (queueState.backlog) {
+    h += '<div class="qjob" style="margin-top:12px">'
+       + '<div><b>' + queueState.backlog + '</b> waiting on an encode'
+       + ' <span class="rsub">(' + queueState.backlogMasters + ' master'
+       + (queueState.backlogMasters === 1 ? '' : 's') + ')</span></div>'
+       + '<div class="rsub">' + esc((queueState.backlogNames || []).join(', ')) + '</div>'
+       + '<div style="margin-top:8px">'
+       + '<button class="btn" id="qencode">Encode All</button> '
+       + '<button class="btn danger" id="qdismiss">Dismiss All</button></div>'
+       + '<div class="note">Dismiss only stops them being counted. No files are deleted — '
+       + 'the masters stay where they are.</div></div>';
+  }
+
+  h += '<div style="margin-top:12px"><button class="btn" id="qlog">Activity Log</button> '
+     + '<button class="btn danger" id="qclear">Clear Queue</button>'
+     + '<span class="note" style="margin-left:10px">Anything already running keeps going.</span></div>';
+  b.innerHTML = h;
+  b.querySelectorAll('[data-cancel]').forEach(btn => {
+    btn.onclick = async () => {
+      try { await post('/job-cancel', { id: btn.dataset.cancel }); toast('Job stopped'); pollQueue(); }
+      catch (e) { toast('Could not stop: ' + e.message, 5000); }
+    };
+  });
+  if (el('qdismiss')) el('qdismiss').onclick = async () => {
+    if (!confirm('Stop counting ' + queueState.backlog + ' project(s) as waiting on an encode?\n\n'
+                 + 'Nothing is deleted — the MKV masters stay exactly where they are.')) return;
+    try {
+      const r = await post('/backlog-dismiss', {});
+      toast('Dismissed ' + r.dismissed + ' — no files removed');
+      pollQueue(); reload();
+    } catch (e) { toast('Could not dismiss: ' + e.message, 5000); }
+  };
+  if (el('qencode')) el('qencode').onclick = async () => {
+    try { await post('/step', { key: (projects[0]||{}).key || '', step: 'encode-all' });
+          toast('Encoding the backlog on the Mac'); pollQueue(); }
+    catch (e) { toast('Could not start: ' + e.message, 5000); }
+  };
+  el('qlog').onclick = showLog;
+  el('qclear').onclick = async () => {
+    try { await post('/queue-clear', {}); toast('Queue cleared'); pollQueue(); }
+    catch (e) { toast('Could not clear: ' + e.message, 5000); }
+  };
+}
+
+el('qbtn').onclick = () => { renderQueue(); el('queue').showModal(); };
+el('qclose').onclick = () => el('queue').close();
+
+// ---- The bell: what is still true, library-wide ----
+// Only NEEDS ATTENTION, not the Mac's Recent half — Recent is a log of what
+// this Mac saw in one session, which on a phone that wasn't there reads as
+// somebody else's history. Conditions belong to the library, so they mean the
+// same thing on both screens. Not dismissible here either: a row leaves when
+// the thing is fixed, and a dismissible condition is a lie the panel tells you
+// the second time you look at it.
+let notices = [];
+async function loadNotices() {
+  try {
+    const r = await fetch(api('/notices'));
+    if (!r.ok) return;
+    notices = (await r.json()).notices || [];
+  } catch (e) { return; }
+  const btn = el('bbtn');
+  btn.hidden = notices.length === 0;
+  el('bcount').textContent = notices.length;
+}
+
+function renderNotices() {
+  const b = el('bbody');
+  if (!notices.length) { b.innerHTML = '<span class="muted">Nothing outstanding.</span>'; return; }
+  // Grouped by kind, in the order NoticeBuilder already sorted them — most
+  // actionable first. The page does not re-rank; the Mac decided.
+  let html = '', last = null;
+  for (const n of notices) {
+    if (n.kind !== last) {
+      last = n.kind;
+      const count = notices.filter(x => x.kind === n.kind).length;
+      html += '<div class="ngroup"><b>' + esc(n.title) + '</b> · ' + count
+            + ' · ' + esc(n.advice) + '</div>';
+    }
+    html += '<button class="nrow" data-key="' + esc(n.key) + '">'
+          + '<span style="flex:1">' + esc(n.project) + '</span>'
+          + '<span class="nkind">&#8250;</span></button>';
+  }
+  b.innerHTML = html;
+  b.querySelectorAll('.nrow[data-key]').forEach(x => {
+    x.onclick = () => {
+      const hit = projects.find(p => p.key === x.dataset.key);
+      el('bell').close();
+      if (hit) select(hit);
+      else toast('That project is no longer in the library');
+    };
+  });
+}
+
+el('bbtn').onclick = () => { renderNotices(); el('bell').showModal(); };
+el('bclose').onclick = () => el('bell').close();
+
+// ---- Metadata: the MAC searches, the phone picks ----
+// Mirroring the real site into the phone isn't possible — those pages refuse
+// to be framed, and the challenge would have to be solved here too. So the Mac
+// searches with the browser session that already works and sends back
+// candidates; picking one tells the Mac to import it.
+el('fclose').onclick = () => el('finder').close();
+el('fgo').onclick = runSearch;
+el('fq').addEventListener('keydown', e => { if (e.key === 'Enter') runSearch(); });
+
+function openFinder() {
+  if (!current) return;
+  el('ftitle').textContent = 'Find Metadata — ' + current.title;
+  el('fq').value = current.title;
+  el('fres').innerHTML = '<p class="muted">Search runs on the Mac.</p>';
+  el('finder').showModal();
+}
+
+async function runSearch() {
+  const box = el('fres');
+  box.innerHTML = '<p class="muted">Searching on the Mac…</p>';
+  try {
+    const r = await post('/metadata-search', { key: current.key, q: el('fq').value });
+    if (!r.results.length) { box.innerHTML = '<p class="muted">No matches — try a shorter title.</p>'; return; }
+    box.innerHTML = r.results.map((x, i) =>
+      '<button class="res" data-i="' + i + '">' + esc(x.title)
+      + (x.year ? ' <span class="rsub">(' + x.year + ')</span>' : '') + '</button>').join('');
+    box.querySelectorAll('.res').forEach(btn => {
+      btn.onclick = async () => {
+        const pick = r.results[+btn.dataset.i];
+        box.innerHTML = '<p class="muted">Importing ' + esc(pick.title) + ' on the Mac…</p>';
+        try {
+          await post('/metadata-import', { key: current.key, url: pick.url });
+          toast('Metadata imported');
+          el('finder').close();
+          await reload();
+          const again = projects.find(p => p.key === current.key);
+          if (again) { current = again; renderDetail(); renderList(); }
+        } catch (e) { box.innerHTML = '<p class="muted">Import failed: ' + esc(e.message) + '</p>'; }
+      };
+    });
+  } catch (e) { box.innerHTML = '<p class="muted">Search failed: ' + esc(e.message) + '</p>'; }
+}
+
+pollQueue();
+
+// ---- Performers and Favourite Scenes modes ----
+let mode = 'dvds';  // 'dvds' or 'performers'
+let performers = [];
+
+async function loadPerformers() {
+  try {
+    const r = await fetch(api('/performers'));
+    if (!r.ok) return;
+    const d = await r.json();
+    performers = d.performers || [];
+    renderPerformers();
+  } catch (e) { }
+}
+
+function renderPerformers() {
+  const frag = document.createDocumentFragment();
+  for (const p of performers) {
+    // A div, not a button, because the person-page link is a button INSIDE it and
+    // nesting buttons is invalid — the browser un-nests them and the row
+    // stops working.
+    const row = document.createElement('div');
+    row.className = 'performer-row';
+    row.innerHTML = (p.hasHeadshot
+        ? '<img class="performer-face' + (blurToggle.checked ? ' blur' : '')
+          + '" loading="lazy" alt="" src="' + api('/headshot', p.name, 'name') + '">'
+        : '<span class="performer-face">&#128100;</span>')
+      + '<div style="min-width:0"><div class="performer-name">' + esc(p.name) + '</div>'
+      + '<div class="performer-films">' + p.films
+      + (p.films === 1 ? ' film' : ' films') + '</div></div>'
+      + (p.iafdLink ? '<button class="performer-iafd" title="View person page">&#8599;</button>' : '');
+    row.onclick = () => filterBy(p.name);
+    const link = row.querySelector('.performer-iafd');
+    if (link) {
+      link.onclick = (e) => {
+        e.stopPropagation();          // or it filters the library as well
+        window.open(p.iafdLink, '_blank', 'noopener');
+      };
+    }
+    frag.appendChild(row);
+  }
+  listEl.replaceChildren(frag);
+  const count = performers.length;
+  countEl.textContent = count + (count === 1 ? ' performer' : ' performers');
+}
+
+function setMode(newMode) {
+  mode = newMode;
+  localStorage.setItem('mode', mode);
+  el('dvdsToggle').classList.toggle('on', mode === 'dvds');
+  el('performersToggle').classList.toggle('on', mode === 'performers');
+  if (mode === 'performers') loadPerformers(); else renderList();
+}
+
+el('dvdsToggle').onclick = () => setMode('dvds');
+el('performersToggle').onclick = () => setMode('performers');
+el('favclose').onclick = () => el('favorites').close();
+
+// Whichever mode was left open. setMode does the paint and the load, so this
+// is one call rather than a second copy of its body that can drift from it —
+// which is how the old one ended up setting a class the CSS no longer used.
+setMode(localStorage.getItem('mode') || 'dvds');
+
+// ---- Favourite Scenes ----
+let favoritesData = null;
+let favoritesPage = 0;
+
+async function loadFavorites(page = 0) {
+  try {
+    // '&page=', not '?page=' — api() opens the query string with the token,
+    // so a second '?' made the value "0?token=…" and every page but the
+    // first came back empty. Same shape every other caller here uses.
+    const r = await fetch(api('/favorites') + '&page=' + page);
+    if (!r.ok) return;
+    favoritesData = await r.json();
+    favoritesPage = page || 0;
+    renderFavorites();
+  } catch (e) { }
+}
+
+function renderFavorites() {
+  const body = el('favbody');
+  const pager = el('favpager');
+
+  if (!favoritesData) {
+    body.innerHTML = '<p class="muted">Loading…</p>';
+    return;
+  }
+
+  if (!favoritesData.items.length) {
+    body.innerHTML = '<p class="muted">Heart a scene, or star a performer — every scene they are in lands here.</p>';
+    pager.innerHTML = '';
+    return;
+  }
+
+  // Render grid
+  let html = '<div class="fav-grid">';
+  for (const item of favoritesData.items) {
+    // Why it is here. A hearted scene shows the star; one that qualifies
+    // because a favourite performer is credited says whose credit did it —
+    // that is derived on the Mac and never written, so the page has no other
+    // way to explain the row.
+    const via = item.via
+      ? ' <span class="viacredit">via ' + esc(item.via) + '</span>' : '';
+    html += '<button class="scard" data-path="' + esc(item.path) + '">'
+      + '<img loading="lazy" alt="" class="' + (blurToggle.checked ? 'blur' : '') + '"'
+      + ' src="' + api('/scene-thumb', item.path) + '">'
+      + '<span class="splay">&#9654;</span>'
+      + (item.starred ? '<span class="sfav">&#9733;</span>' : '')
+      + '<span class="sinfo"><span class="sname">' + esc(item.name) + '</span>'
+      + '<span class="rsub">' + esc(item.project) + via + '</span></span></button>';
+  }
+  html += '</div>';
+  body.innerHTML = html;
+
+  // Wire up scene cards
+  body.querySelectorAll('.scard').forEach(card => {
+    card.onclick = () => play({ path: card.dataset.path, name: card.querySelector('.sname').textContent });
+  });
+
+  // Render pager
+  pager.innerHTML = '';
+  if (favoritesData.pageCount > 1) {
+    if (favoritesPage > 0) {
+      const prev = document.createElement('button');
+      prev.className = 'btn';
+      prev.textContent = '< Previous';
+      prev.onclick = () => loadFavorites(favoritesPage - 1);
+      pager.appendChild(prev);
+    }
+    const info = document.createElement('span');
+    info.className = 'toggle';
+    info.style.fontSize = '12px';
+    info.textContent = 'Page ' + (favoritesPage + 1) + ' of ' + favoritesData.pageCount + ' (' + favoritesData.total + ')';
+    pager.appendChild(info);
+    if (favoritesPage < favoritesData.pageCount - 1) {
+      const next = document.createElement('button');
+      next.className = 'btn';
+      next.textContent = 'Next >';
+      next.onclick = () => loadFavorites(favoritesPage + 1);
+      pager.appendChild(next);
+    }
+  }
+}
+
+el('favoritesBtn').onclick = () => {
+  loadFavorites(0);
+  el('favorites').showModal();
+};
+
+// Scene Details sheet: player + metadata + favorites.
+// The same scene exists in three copies (disc/master/MP4), and switching between
+// them is how you check that the cut you made is the cut you meant — so they are
+// all offered whenever they exist, rather than the newest one silently replacing
+// the others.
+async function play(scene) {
+  const sd = el('sceneDetails');
+  const sdb = el('sdbody');
+  sdb.innerHTML = '<p class="muted">Loading…</p>';
+  sd.showModal();
+  try {
+    const r = await fetch(api('/scene-details', scene.path));
+    if (!r.ok) throw new Error(await r.text());
+    const data = await r.json();
+    renderSceneDetails(data, scene.path);
+  } catch (e) {
+    sdb.innerHTML = '<p class="muted">Could not load scene details: ' + esc(e.message) + '</p>';
+  }
+}
+
+function renderSceneDetails(d, path) {
+  const sdb = el('sdbody');
+  let html = '';
+
+  // Player with source selector
+  const hasMP4 = d.hasMP4, hasMaster = d.hasMaster;
+  const sources = (hasMP4 ? ['mp4'] : []).concat(hasMaster ? ['master'] : []);
+  const defaultSource = hasMP4 ? 'mp4' : 'master';
+
+  html += '<div class="sdplayer">';
+  html += '<video id="sdvid" controls playsinline style="width:100%; display:block; background:#000;"></video>';
+  html += '</div>';
+
+  if (sources.length > 1) {
+    html += '<div class="sdsource">';
+    sources.forEach(s => {
+      const label = s === 'mp4' ? 'MP4' : 'Master';
+      html += '<button class="sdsrc-' + s + (s === defaultSource ? ' on' : '') + '">'
+            + label + '</button>';
+    });
+    html += '</div>';
+  }
+
+  // Info row: name + heart
+  html += '<div class="sdinfo"><div class="sdmeta">'
+       + '<div class="sdname">' + esc(d.name) + '</div>'
+       + (d.breakdown ? '<div class="sdrow"><b>Scene ' + d.breakdown.number
+         + '</b><span>' + esc(d.breakdown.performer || '') + '</span></div>' : '')
+       + '<div class="sdrow"><b>Size</b><span>' + size(d.bytes) + '</span></div>'
+       + '<div class="sdrow"><b>Project</b><span class="sdproject" data-key="' + esc(d.projectKey) + '">'
+       + esc(d.project) + '</span></div>'
+       + '</div>'
+       + '<button class="sdheart' + (d.favourite ? ' on' : '') + '" data-path="' + esc(path)
+       + '" data-key="' + esc(d.projectKey) + '" title="' + (d.favourite ? 'Remove from' : 'Add to')
+       + ' favorites">&#9829;</button></div>';
+
+  sdb.innerHTML = html;
+
+  // Wire up video source. A master is MKV, which no browser opens, so it goes
+  // through /stream and the Mac remuxes or transcodes on the way out.
+  const sdvid = el('sdvid');
+  const loadSource = (source) => {
+    const videoPath = source === 'mp4' ? d.mp4Path : d.masterPath;
+    // Neither copy playable is a real state — a .mov scene is not an MP4 and
+    // has no matching MKV, so both are absent and this used to throw on
+    // undefined.endsWith and take the rest of the sheet with it.
+    if (!videoPath) return;
+    sdvid.src = api(source === 'mp4' ? '/video' : '/stream', videoPath);
+    sdvid.play().catch(() => {});
+  };
+  if (sources.length) loadSource(defaultSource);
+  else sdb.querySelector('.sdplayer').innerHTML =
+    '<div class="note" style="padding:14px">Nothing here this browser can play.</div>';
+
+  // Wire up source buttons
+  sources.forEach(s => {
+    const btn = sdb.querySelector('.sdsrc-' + s);
+    if (btn) btn.onclick = () => {
+      sdb.querySelectorAll('.sdsource button').forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+      loadSource(s);
+    };
+  });
+
+  // Wire up heart
+  const heart = el('sdbody').querySelector('.sdheart');
+  if (heart) {
+    heart.onclick = async () => {
+      const on = !heart.classList.contains('on');
+      try {
+        await post('/scene-favorite', { key: heart.dataset.key, path, on: String(on) });
+        heart.classList.toggle('on');
+        heart.title = on ? 'Remove from favorites' : 'Add to favorites';
+        // Repaint the card behind the sheet, and the model under it — close
+        // the sheet without this and the star you just set is gone, because
+        // the next renderDetail redraws from `current.scenes`.
+        //
+        // Compared, not selected: `esc` escapes HTML entities, not CSS, so a
+        // filename with a quote in it would build a broken attribute selector
+        // that silently matches nothing.
+        if (current) {
+          const hit = (current.scenes || []).find(s => s.path === path);
+          if (hit) hit.favourite = on;
+        }
+        detailEl.querySelectorAll('.scard').forEach(card => {
+          if (card.dataset.path !== path) return;
+          const star = card.querySelector('.sfav');
+          if (on && !star) {
+            const add = document.createElement('span');
+            add.className = 'sfav';
+            add.textContent = '★';
+            card.appendChild(add);
+          } else if (!on && star) {
+            star.remove();
+          }
+        });
+      } catch (e) {
+        toast('Could not save favorite: ' + e.message, 5000);
+      }
+    };
+  }
+
+  // Wire up project link
+  const proj = el('sdbody').querySelector('.sdproject');
+  if (proj) {
+    proj.onclick = () => {
+      el('sceneDetails').close();
+      const hit = projects.find(p => p.key === proj.dataset.key);
+      if (hit) select(hit);
+    };
+  }
+}
+
+el('sdclose').onclick = () => el('sceneDetails').close();
+el('sceneDetails').addEventListener('close', () => {
+  const v = el('sdvid');
+  if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
+});
+
+// Old player still used for Files browser video playback
+// Closing the sheet must actually stop the video. Without this the element is
+// merely hidden and the audio plays on — and on /stream that also leaves an
+// ffmpeg running on the Mac for a film nobody is watching.
+el('sceneDetails').addEventListener('close', () => {
+  const v = el('sdvid');
+  if (!v) return;
+  v.pause(); v.removeAttribute('src'); v.load();
+});
+
+// Swipe deck for the poster. Drag horizontally to move between artwork; a
+// drag that turns out to be mostly vertical is released back to the page so
+// the detail pane still scrolls normally under your thumb. A tap (no real
+// movement) opens the lightbox.
+function wireDeck(art) {
+  const deck = el('deck'), track = el('track');
+  if (!deck || !track) return;
+  const place = (animate) => {
+    track.style.transition = animate ? 'transform .28s ease' : 'none';
+    track.style.transform = 'translateX(' + (-coverIndex * 100) + '%)';
+  };
+  place(false);
+
+  let x0 = null, y0 = null, dx = 0, horizontal = null;
+  const width = () => deck.clientWidth || 1;
+
+  deck.addEventListener('touchstart', e => {
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; horizontal = null;
+  }, { passive: true });
+
+  deck.addEventListener('touchmove', e => {
+    if (x0 === null) return;
+    dx = e.touches[0].clientX - x0;
+    const dy = e.touches[0].clientY - y0;
+    if (horizontal === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      horizontal = Math.abs(dx) > Math.abs(dy);
+    }
+    if (!horizontal) return;
+    e.preventDefault();
+    track.style.transition = 'none';
+    track.style.transform = 'translateX(' + (-coverIndex * 100 + (dx / width()) * 100) + '%)';
+  }, { passive: false });
+
+  const finish = () => {
+    if (x0 === null) return;
+    if (horizontal && Math.abs(dx) > width() * 0.18) {
+      coverIndex = Math.min(art.length - 1, Math.max(0, coverIndex + (dx < 0 ? 1 : -1)));
+      syncDots();
+    } else if (horizontal === null || Math.abs(dx) < 6) {
+      openLightbox(art);           // a tap, not a drag
+    }
+    place(true);
+    x0 = null; horizontal = null; dx = 0;
+  };
+  deck.addEventListener('touchend', finish);
+  deck.addEventListener('touchcancel', finish);
+  deck.addEventListener('click', () => { if (x0 === null) openLightbox(art); });
+
+  // Dots stay in sync without a full re-render, so the deck keeps its position.
+  window.syncDots = () => {
+    document.querySelectorAll('.dot').forEach((d, i) =>
+      d.classList.toggle('on', i === coverIndex));
+    place(true);
+  };
+}
+
+// Lightbox with arrow-key paging, same as the Mac's cover lightbox.
+let lbArt = [], lbIndex = 0;
+// `index` because the Files browser opens ONE image, which is never at
+// coverIndex — that's the poster deck's position, and reusing it here opened
+// a blank lightbox as soon as you'd paged the covers.
+function openLightbox(art, index) {
+  lbArt = art; lbIndex = index === undefined ? coverIndex : index;
+  lbimg.src = api('/cover', art[lbIndex]);
+  lightbox.showModal();
+}
+lightbox.onclick = () => lightbox.close();
+document.addEventListener('keydown', e => {
+  if (!lightbox.open || lbArt.length < 2) return;
+  if (e.key === 'ArrowRight') lbIndex = (lbIndex + 1) % lbArt.length;
+  else if (e.key === 'ArrowLeft') lbIndex = (lbIndex - 1 + lbArt.length) % lbArt.length;
+  else return;
+  lbimg.src = api('/cover', lbArt[lbIndex]);
+});
+</script>
+</body>
+</html>

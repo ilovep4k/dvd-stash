@@ -1,0 +1,450 @@
+// The DVD Stash core server: the same contracts the Mac app's LibraryServer
+// serves, from a headless process any OS can run. The web page is a dumb
+// remote — it names one of the core's steps and the core runs it — so the
+// two surfaces cannot drift into doing the same job differently.
+
+import http from 'node:http';
+import { promises as fs, createReadStream } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { scanLibrary, ScannedProject } from './scan.js';
+import { composeProject, readPreferred, isImagesFolder, ProjectPayload } from './library.js';
+
+/** The eleven kinds, value + label — they TRAVEL in the /titles payload so
+ *  adding one here adds it to every client. */
+export const TITLE_KINDS = [
+  { value: 'feature', label: 'Main Title' }, { value: 'scene', label: 'Bonus Scene' },
+  { value: 'bts', label: 'BTS' }, { value: 'interview', label: 'Interview' },
+  { value: 'trailer', label: 'Trailer' }, { value: 'intro', label: 'Intro' },
+  { value: 'outro', label: 'Outro' }, { value: 'credits', label: 'Credits' },
+  { value: 'slideshow', label: 'Slide Show' }, { value: 'menu', label: 'Menu' },
+  { value: 'junk', label: 'Ignore' },
+];
+
+export interface CoreOptions {
+  roots: string[];
+  port?: number;
+  token?: string;
+  /** Off makes the server read-only again (mutating routes 403). */
+  remoteControl?: boolean;
+}
+
+interface LogEntry { level: 'info' | 'warning' | 'error'; message: string }
+
+export class Core {
+  private projects: ScannedProject[] = [];
+  private payloads: ProjectPayload[] = [];
+  private preferred: string[] = [];
+  private logRing: LogEntry[] = [];
+  readonly options: CoreOptions;
+
+  constructor(options: CoreOptions) {
+    this.options = options;
+  }
+
+  log(level: LogEntry['level'], message: string) {
+    this.logRing.push({ level, message });
+    if (this.logRing.length > 500) this.logRing.shift();
+    // eslint-disable-next-line no-console
+    console.log(`[${level}] ${message}`);
+  }
+
+  async reload() {
+    const all: ScannedProject[] = [];
+    for (const root of this.options.roots) {
+      all.push(...await scanLibrary(root));
+      const preferred = await readPreferred(root);
+      if (preferred.length) this.preferred = preferred;
+    }
+    this.projects = all;
+    this.payloads = [];
+    for (const project of all) {
+      this.payloads.push(await composeProject(project, { preferred: this.preferred }));
+    }
+    this.log('info', `Scanned ${this.projects.length} project(s) across ${this.options.roots.length} root(s)`);
+  }
+
+  /** Projects resolve by LOOKUP against the loaded library, never by
+   *  building a path from the request — no traversal surface. */
+  project(key: string | null): { scanned: ScannedProject; payload: ProjectPayload } | null {
+    if (!key) return null;
+    const index = this.payloads.findIndex(p => p.key === key || p.folder === key);
+    if (index < 0) return null;
+    return { scanned: this.projects[index], payload: this.payloads[index] };
+  }
+
+  /** A client-relative library path resolves inside a root or not at all.
+   *  The guard is separator-aware: "Night Shift 3" must not admit
+   *  "Night Shift 34", and ".." must never survive resolution. */
+  resolveLibraryPath(rel: string): string | null {
+    if (!rel || rel.includes('\0')) return null;
+    for (const root of this.options.roots) {
+      const resolved = path.resolve(root, rel);
+      if (resolved === root) return null;
+      if (resolved.startsWith(root.endsWith(path.sep) ? root : root + path.sep)) {
+        return resolved;
+      }
+    }
+    return null;
+  }
+
+  serve(): http.Server {
+    const server = http.createServer((req, res) => {
+      this.handle(req, res).catch(error => {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: String(error?.message ?? error) }));
+      });
+    });
+    return server;
+  }
+
+  private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
+    const url = new URL(req.url ?? '/', 'http://x');
+    const json = (status: number, payload: unknown) => {
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(payload));
+    };
+
+    if (this.options.token && url.searchParams.get('token') !== this.options.token
+        && url.pathname !== '/') {
+      return json(401, { error: 'bad token' });
+    }
+
+    // Mutating routes are POST ONLY — a GET fires from any page's <img src>,
+    // so a drive-by page could start an organize.
+    const control = ['/step', '/title-kind', '/queue-clear', '/job-cancel',
+                     '/metadata-search', '/metadata-import', '/rip-masters'];
+    if (control.includes(url.pathname)) {
+      if (req.method !== 'POST') return json(405, { error: 'POST only' });
+      if (this.options.remoteControl === false) return json(403, { error: 'remote control is off' });
+      // Pipelines are P3; refusing loudly beats pretending.
+      return json(501, { ok: false, error: 'this build is read-only — pipeline steps land in P3' });
+    }
+
+    const key = url.searchParams.get('key');
+    switch (url.pathname) {
+      case '/':
+      case '/index.html': {
+        const here = path.dirname(fileURLToPath(import.meta.url));
+        const page = await fs.readFile(path.join(here, '..', 'web', 'index.html'));
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end(page);
+      }
+      case '/library':
+        return json(200, { projects: this.payloads });
+      case '/reload':
+        await this.reload();
+        return json(200, { ok: true, projects: this.payloads.length });
+      case '/titles': {
+        const found = this.project(key);
+        if (!found) return json(404, { error: 'unknown project' });
+        return json(200, {
+          project: found.payload.folder,
+          scanning: false,
+          error: '',
+          kinds: TITLE_KINDS,
+          discs: await this.discsFor(found.scanned),
+        });
+      }
+      case '/plan': {
+        const found = this.project(key);
+        if (!found) return json(404, { error: 'unknown project' });
+        return json(200, await this.planFor(found.scanned));
+      }
+      case '/images': {
+        const found = this.project(key);
+        if (!found) return json(404, { error: 'unknown project' });
+        return json(200, await this.imagesFor(found.scanned, url.searchParams.get('sub')));
+      }
+      case '/files': {
+        const found = this.project(key);
+        if (!found) return json(404, { error: 'unknown project' });
+        return json(200, await this.filesFor(found.scanned, url.searchParams.get('sub') ?? ''));
+      }
+      case '/chapters': {
+        const found = this.project(key);
+        if (!found) return json(404, { error: 'unknown project' });
+        // Never GENERATES frames — a minute of disc work is the wrong thing
+        // for a page-load to start. Says what exists.
+        return json(200, { scanned: false, title: 0, thumbsReady: false,
+                           titles: [], chapters: [], groups: [] });
+      }
+      case '/scene-details':
+        return json(200, await this.sceneDetails(url.searchParams.get('path') ?? ''));
+      case '/performers':
+        return json(200, this.performersPayload());
+      case '/favorites':
+        return json(200, this.favoritesPayload(Number(url.searchParams.get('page') ?? 0)));
+      case '/queue':
+        return json(200, this.queuePayload());
+      case '/notices':
+        return json(200, this.noticesPayload());
+      case '/log':
+        return json(200, { entries: this.logRing.slice(-100) });
+      case '/video':
+        return this.streamVideo(req, res, url.searchParams.get('path') ?? '');
+      case '/cover': {
+        const resolved = this.resolveLibraryPath(url.searchParams.get('path') ?? '');
+        if (!resolved) return json(404, { error: 'no such file' });
+        return this.sendFile(res, resolved);
+      }
+      default:
+        return json(404, { error: 'unknown route', path: url.pathname });
+    }
+  }
+
+  private async discsFor(project: ScannedProject) {
+    // Titles come from the stored scan record when one exists; a disc
+    // without one is listed unscanned rather than invented.
+    const discs = [];
+    for (const disc of project.discs) {
+      const record = await this.scanRecord(project, disc.name);
+      discs.push({
+        name: disc.name,
+        badge: disc.kind === 'iso' ? 'ISO' : 'VIDEO_TS',
+        scanned: record != null,
+        main: record?.mainTitle ?? 0,
+        active: true,
+        titles: (record?.titles ?? []).map((t: any) => ({
+          index: t.index ?? 0,
+          duration: t.duration ?? 0,
+          chapters: t.chapters ?? 0,
+          kind: t.kind ?? t.role ?? 'feature',
+          kindLabel: TITLE_KINDS.find(k => k.value === (t.kind ?? t.role))?.label
+            ?? (t.kindLabel ?? 'Main Title'),
+          role: t.role ?? 'feature',
+          roleReason: t.roleReason ?? '',
+          chapterNames: t.chapterNames ?? [],
+        })),
+      });
+    }
+    return discs;
+  }
+
+  private async scanRecord(project: ScannedProject, disc: string): Promise<any | null> {
+    const dir = path.join(project.path, 'Metadata');
+    try {
+      for (const entry of await fs.readdir(dir)) {
+        if (!entry.startsWith('scan-') || !entry.endsWith('.json')) continue;
+        try {
+          const record = JSON.parse(await fs.readFile(path.join(dir, entry), 'utf8'));
+          if (!disc || entry.includes(disc) || record.disc === disc) return record;
+        } catch (error) {
+          // A record that exists but won't parse is logged LOUDLY — silence
+          // there costs a whole disc pass.
+          this.log('error', `scan record ${entry} in ${project.folder} won't parse: ${error}`);
+        }
+      }
+    } catch { /* no Metadata dir */ }
+    return null;
+  }
+
+  private async planFor(project: ScannedProject) {
+    try {
+      const raw = await fs.readFile(path.join(project.path, 'rip-choices.json'), 'utf8');
+      const choices = JSON.parse(raw);
+      return {
+        title: choices.title ?? 0,
+        ignored: choices.ignored ?? [],
+        scenes: (choices.groups ?? []).map((g: any, i: number) => ({
+          label: g.label ?? `Scene ${i + 1}`,
+          from: g.from ?? 0, to: g.to ?? 0,
+          duration: g.duration ?? 0,
+          performer: Array.isArray(g.performers) ? g.performers.join(' & ') : (g.performer ?? ''),
+          poster: g.from ?? 0, hasThumb: false,
+        })),
+      };
+    } catch {
+      return { title: 0, ignored: [], scenes: [] };
+    }
+  }
+
+  private async imagesFor(project: ScannedProject, sub: string | null) {
+    const base = sub ? path.join(project.path, sub) : project.path;
+    if (sub && !path.resolve(base).startsWith(project.path + path.sep)) {
+      return { folders: [] };
+    }
+    const folders = [];
+    const names = sub ? ['.'] : (await fs.readdir(project.path).catch(() => []))
+      .filter(isImagesFolder);
+    for (const name of names) {
+      const dir = name === '.' ? base : path.join(project.path, name);
+      const entries = [];
+      for (const entry of await fs.readdir(dir).catch(() => [])) {
+        if (entry.startsWith('.')) continue;
+        const full = path.join(dir, entry);
+        const stat = await fs.stat(full).catch(() => null);
+        if (!stat) continue;
+        const relDir = path.relative(project.path, dir);
+        if (stat.isDirectory()) {
+          entries.push({ name: entry, dir: true,
+                         sub: path.join(relDir === '.' ? '' : relDir, entry),
+                         path: `${project.folder}/${path.relative(project.path, full)}` });
+        } else if (/\.(jpe?g|png|gif|webp)$/i.test(entry)) {
+          entries.push({ name: entry, dir: false,
+                         sub: relDir === '.' ? (sub ?? '') : relDir,
+                         path: `${project.folder}/${path.relative(project.path, full)}` });
+        }
+      }
+      if (entries.length) {
+        folders.push({ name: name === '.' ? path.basename(base) : name,
+                       sub: name === '.' ? (sub ?? '') : name, entries });
+      }
+    }
+    return { folders };
+  }
+
+  private async filesFor(project: ScannedProject, sub: string) {
+    // Lazy, one folder at a time — a whole-tree walk is an SMB stall.
+    const dir = sub ? path.join(project.path, sub) : project.path;
+    if (sub && !path.resolve(dir).startsWith(project.path + path.sep)) {
+      return { entries: [] };
+    }
+    const entries = [];
+    for (const entry of (await fs.readdir(dir).catch(() => [])).sort()) {
+      if (entry.startsWith('.')) continue;
+      const full = path.join(dir, entry);
+      const stat = await fs.stat(full).catch(() => null);
+      if (!stat) continue;
+      if (stat.isDirectory()) {
+        entries.push({ name: entry, dir: true,
+                       sub: sub ? `${sub}/${entry}` : entry });
+      } else {
+        entries.push({ name: entry,
+                       path: `${project.folder}/${sub ? `${sub}/` : ''}${entry}`,
+                       ext: path.extname(entry).slice(1).toLowerCase(),
+                       bytes: stat.size });
+      }
+    }
+    return { entries };
+  }
+
+  private async sceneDetails(rel: string) {
+    // Addressed BY FILE — a scene it can be asked about has been cut by
+    // definition, so there is deliberately no hasDisc here.
+    const resolved = this.resolveLibraryPath(rel);
+    const name = path.basename(rel).replace(/\.[^.]+$/, '');
+    const projectFolder = rel.split('/')[0] ?? '';
+    const found = this.project(projectFolder);
+    const stat = resolved ? await fs.stat(resolved).catch(() => null) : null;
+    const masterPath = rel.replace(/\.mp4$/i, '.mkv');
+    const master = this.resolveLibraryPath(masterPath);
+    const breakdown = found?.payload.breakdown.find(b =>
+      name.toLowerCase().includes(`scene ${b.number}`)) ?? null;
+    return {
+      name,
+      bytes: stat?.size ?? 0,
+      project: found?.payload.title ?? projectFolder,
+      projectKey: found?.payload.key ?? projectFolder,
+      favourite: found?.payload.scenes.find(s => s.name === name)?.favourite ?? false,
+      kind: 'scene',
+      breakdown,
+      hasMP4: stat != null,
+      hasMaster: master ? (await fs.stat(master).catch(() => null)) != null : false,
+      mp4Path: rel,
+      masterPath,
+    };
+  }
+
+  private performersPayload() {
+    const films = new Map<string, number>();
+    for (const p of this.payloads) {
+      for (const name of p.cast) films.set(name, (films.get(name) ?? 0) + 1);
+    }
+    const listed = this.preferred.length
+      ? this.preferred.filter(n => films.has(n))
+      : [...films.keys()];
+    return {
+      performers: listed.map(name => ({
+        name, films: films.get(name) ?? 0, hasHeadshot: false,
+      })),
+    };
+  }
+
+  private favoritesPayload(page: number) {
+    // An item is here for ONE of the two reasons — hearted, or credited to a
+    // favourite. An item with neither cannot come out of /favorites.
+    const items = [];
+    for (const p of this.payloads) {
+      for (const s of p.scenes) {
+        if (!s.favourite && !s.favouriteVia) continue;
+        items.push({
+          name: s.name, path: s.path,
+          project: p.title, projectKey: p.key,
+          starred: s.favourite,
+          via: s.favourite ? null : s.favouriteVia,
+          stream: s.stream,
+        });
+      }
+    }
+    const pageSize = 30;
+    return {
+      items: items.slice(page * pageSize, (page + 1) * pageSize),
+      page,
+      pageCount: Math.max(1, Math.ceil(items.length / pageSize)),
+      total: items.length,
+    };
+  }
+
+  private queuePayload() {
+    // The backlog is DERIVED, recomputed from what is on disk — it is not a
+    // list with removable items.
+    const owing = this.payloads.filter(p => p.awaitingExport);
+    return {
+      jobs: [], gathered: 0, steps: {},
+      backlog: owing.length,
+      backlogMasters: owing.reduce((n, p) => n + p.masters, 0),
+      backlogNames: owing.map(p => p.title).slice(0, 10),
+    };
+  }
+
+  private noticesPayload() {
+    const notices = [];
+    for (const p of this.payloads) {
+      if (p.noBreakdown && p.scenes.length === 0 && p.breakdown.length === 0) {
+        notices.push({ kind: 'metadata', title: 'Metadata needs you',
+                       advice: 'Run Find Metadata', project: p.title, key: p.key });
+      }
+      if (p.awaitingExport) {
+        notices.push({ kind: 'encode', title: 'Waiting on an encode',
+                       advice: 'Encode All', project: p.title, key: p.key });
+      }
+    }
+    return { notices };
+  }
+
+  private async streamVideo(req: http.IncomingMessage, res: http.ServerResponse, rel: string) {
+    const resolved = this.resolveLibraryPath(rel);
+    const stat = resolved ? await fs.stat(resolved).catch(() => null) : null;
+    if (!resolved || !stat?.isFile()) {
+      res.writeHead(404); return res.end();
+    }
+    // Range requests, 4 MB at a time — players stream, nothing downloads up
+    // front.
+    const CHUNK = 4 * 1024 * 1024;
+    const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '');
+    const start = range ? Number(range[1]) : 0;
+    const end = Math.min(range?.[2] ? Number(range[2]) : start + CHUNK - 1, stat.size - 1);
+    res.writeHead(range ? 206 : 200, {
+      'Content-Type': 'video/mp4',
+      'Accept-Ranges': 'bytes',
+      'Content-Length': end - start + 1,
+      ...(range ? { 'Content-Range': `bytes ${start}-${end}/${stat.size}` } : {}),
+    });
+    createReadStream(resolved, { start, end }).pipe(res);
+  }
+
+  private async sendFile(res: http.ServerResponse, file: string) {
+    const stat = await fs.stat(file).catch(() => null);
+    if (!stat?.isFile()) { res.writeHead(404); return res.end(); }
+    const types: Record<string, string> = {
+      '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
+      '.gif': 'image/gif', '.webp': 'image/webp',
+    };
+    res.writeHead(200, {
+      'Content-Type': types[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+      'Content-Length': stat.size,
+    });
+    createReadStream(file).pipe(res);
+  }
+}

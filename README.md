@@ -1,4 +1,13 @@
-# DVDtoMP4
+# DVD Stash
+
+**This repo is DVD Stash proper — the universal app.** Forked from
+`dvd-to-mp4` with full history; the plan for the cross-platform (macOS /
+Windows / Linux, React-first) rebuild is in
+[docs/UNIVERSAL-APP.md](docs/UNIVERSAL-APP.md). The Swift macOS app below
+remains the working reference implementation until the universal app
+reaches parity.
+
+---
 
 macOS media manager for a DVD library: browse project folders, rip DVDs with
 HandBrake (chapter markers included), group chapters into scenes and rip each

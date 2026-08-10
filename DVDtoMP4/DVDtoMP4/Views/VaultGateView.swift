@@ -25,6 +25,8 @@ struct VaultGateView: View {
     @State private var busy = false
     @State private var error: String?
     @State private var creating = !Vault.exists
+    /// Feedback from the portability actions (chose a vault, exported one).
+    @State private var locationNote: String?
     @FocusState private var focused: Field?
 
     private enum Field { case passphrase, confirm }
@@ -95,6 +97,43 @@ struct VaultGateView: View {
                     .frame(maxWidth: 380)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            // The vault is ONE file, and portability is the point: the chapter
+            // frames, scene stills and scrubs inside were paid for once — disc
+            // reads that should never need doing again — so where it lives is
+            // shown, and moving it is a button, not a defaults incantation.
+            // These live HERE, on the gate, because the vault is closed here:
+            // an export taken while mounted can be silently corrupt, and the
+            // gate is the one place that guarantee is free.
+            Divider().frame(maxWidth: 380).padding(.top, 2)
+            VStack(spacing: 6) {
+                Text("Vault file: \(abbreviated(Vault.imageURL.path))")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 380)
+                HStack(spacing: 14) {
+                    Button("Use Existing Vault…") { chooseExistingVault() }
+                    if Vault.exists {
+                        Button("Show in Finder") {
+                            NSWorkspace.shared.activateFileViewerSelecting([Vault.imageURL])
+                        }
+                        Button("Export a Copy…") { exportCopy() }
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+                .disabled(busy)
+                if let locationNote {
+                    Text(locationNote)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 380)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }
         .padding(40)
         // The width FLOOR is load-bearing: without it, SwiftUI probes this
@@ -156,6 +195,67 @@ struct VaultGateView: View {
                     self.error = detail.localizedCaseInsensitiveContains("authentication")
                         ? "That passphrase didn't open it."
                         : detail
+                }
+            }
+        }
+    }
+
+    // MARK: - Portability
+
+    private func abbreviated(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
+    }
+
+    /// Point the app at a vault made elsewhere — the "carry it to the next
+    /// machine" half of portability. One setting changes; the passphrase that
+    /// opens it is whatever that vault was created with.
+    private func chooseExistingVault() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.message = "Choose a DVD Vault sparsebundle"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard url.pathExtension.lowercased() == "sparsebundle" else {
+            error = "\(url.lastPathComponent) is not a sparsebundle."
+            return
+        }
+        AppSettings.shared.vaultImagePath = url.path
+        creating = !Vault.exists
+        error = nil
+        locationNote = "Using \(url.lastPathComponent). Unlock it with the passphrase it was created with."
+    }
+
+    /// A verified copy, to wherever — a USB disk, a synced folder, the next
+    /// Mac's staging area. Safe here by construction: the gate means the
+    /// vault is closed.
+    private func exportCopy() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = Vault.imageURL.lastPathComponent
+        panel.message = "Export a verified copy of the vault"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        busy = true
+        locationNote = "Copying and verifying…"
+        Task.detached {
+            do {
+                // NSSavePanel offers replace; export refuses to overwrite, so
+                // honour the user's explicit choice by clearing the target.
+                if FileManager.default.fileExists(atPath: url.path) {
+                    try FileManager.default.removeItem(at: url)
+                }
+                try Vault.export(to: url)
+                await MainActor.run {
+                    busy = false
+                    locationNote = "Exported and verified: \(abbreviated(url.path))"
+                }
+            } catch {
+                await MainActor.run {
+                    busy = false
+                    locationNote = nil
+                    self.error = error.localizedDescription
                 }
             }
         }

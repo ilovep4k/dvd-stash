@@ -95,6 +95,21 @@ struct DVDtoMP4App: App {
         // display, its content centred thousands of points below the screen.
         // Only fires when the frame genuinely doesn't fit, so a healthy
         // launch is untouched.
+        // The Dock shows the house mark even in a build with no icns (an
+        // Xcode build without the icon step, a bare swiftc run): rendered at
+        // launch from the SAME view that draws it in the app. Skipped when
+        // the bundle carries a real icon, which also serves Finder.
+        DispatchQueue.main.async {
+            if Bundle.main.image(forResource: "AppIcon") == nil {
+                let renderer = ImageRenderer(content:
+                    HeartDiscView().frame(width: 420, height: 420)
+                        .frame(width: 512, height: 512))
+                renderer.scale = 2
+                if let image = renderer.nsImage {
+                    NSApp.applicationIconImage = image
+                }
+            }
+        }
         // Re-asserted a few times because the hosting view recomputes its
         // (wrong) minimum after the first clamp — last writer wins, and the
         // fight self-limits to the first seconds of a launch.

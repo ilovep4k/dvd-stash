@@ -174,6 +174,52 @@ enum Vault {
         forgetState()
     }
 
+    /// Copy the vault image to `destination` and VERIFY the copy — file count
+    /// and total bytes must match — before reporting success. The vault is a
+    /// directory bundle of band files, so a torn copy looks complete in
+    /// Finder; the verify is what makes "exported" mean something. Refuses
+    /// while mounted: hdiutil holds the bands open and a copy taken mid-write
+    /// is a corrupt vault that opens fine on THIS machine and never again.
+    static func export(to destination: URL) throws {
+        struct ExportError: LocalizedError {
+            let message: String
+            var errorDescription: String? { message }
+        }
+        guard exists else { throw ExportError(message: "There is no vault to export yet.") }
+        guard !isMounted else {
+            throw ExportError(message: "Close the vault first — a copy taken while "
+                              + "it is mounted can be silently corrupt.")
+        }
+        if FileManager.default.fileExists(atPath: destination.path) {
+            throw ExportError(message: "Something already exists at \(destination.path).")
+        }
+        try FileManager.default.copyItem(at: imageURL, to: destination)
+        let original = try tally(imageURL)
+        let copy = try tally(destination)
+        guard original == copy else {
+            try? FileManager.default.removeItem(at: destination)
+            throw ExportError(message: "The copy did not verify (\(copy.files) files / "
+                              + "\(copy.bytes) bytes vs \(original.files) / \(original.bytes)) "
+                              + "— it was removed. Try again.")
+        }
+    }
+
+    /// Files and bytes under a bundle, for the export verify.
+    private static func tally(_ root: URL) throws -> (files: Int, bytes: Int64) {
+        var files = 0
+        var bytes: Int64 = 0
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys)
+        while let item = walk?.nextObject() as? URL {
+            let values = try item.resourceValues(forKeys: Set(keys))
+            if values.isRegularFile == true {
+                files += 1
+                bytes += Int64(values.fileSize ?? 0)
+            }
+        }
+        return (files, bytes)
+    }
+
     /// Close it. Called on quit — an app that leaves the vault mounted after it
     /// exits has encrypted nothing in practice.
     static func unmount() {
@@ -239,6 +285,51 @@ extension Vault {
         // drift apart and leave `isMounted` checking a different path than
         // `mount` creates.
         assert(mountPoint.lastPathComponent == volumeName)
+
+        // Portability rests on ONE setting: a custom vaultImagePath must be
+        // exactly where imageURL points, and clearing it must restore the
+        // default — or "Use Existing Vault…" silently opens the wrong file.
+        let saved = AppSettings.shared.vaultImagePath
+        AppSettings.shared.vaultImagePath = "/tmp/Elsewhere.sparsebundle"
+        assert(imageURL.path == "/tmp/Elsewhere.sparsebundle",
+               "a custom vault path must be honoured verbatim")
+        AppSettings.shared.vaultImagePath = saved
+        assert(saved == nil || imageURL.path == saved,
+               "restoring the setting must restore the location")
+
+        // Export verifies or removes: a destination that already exists is
+        // refused, and (exercised with a scratch bundle) count+bytes must
+        // match or the partial copy is deleted. The scratch test only runs
+        // when a real vault is absent, to avoid touching one.
+        if !exists {
+            let fm = FileManager.default
+            let scratchSource = fm.temporaryDirectory
+                .appendingPathComponent("vault-selftest-src.sparsebundle")
+            let scratchCopy = fm.temporaryDirectory
+                .appendingPathComponent("vault-selftest-copy.sparsebundle")
+            try? fm.removeItem(at: scratchSource)
+            try? fm.removeItem(at: scratchCopy)
+            try? fm.createDirectory(at: scratchSource, withIntermediateDirectories: true)
+            try? Data("band".utf8).write(to: scratchSource.appendingPathComponent("bands"))
+            AppSettings.shared.vaultImagePath = scratchSource.path
+            defer {
+                AppSettings.shared.vaultImagePath = saved
+                try? fm.removeItem(at: scratchSource)
+                try? fm.removeItem(at: scratchCopy)
+            }
+            do {
+                try export(to: scratchCopy)
+                let copied = try? String(contentsOf: scratchCopy.appendingPathComponent("bands"),
+                                         encoding: .utf8)
+                assert(copied == "band", "the exported copy must carry the bytes")
+            } catch {
+                assertionFailure("a clean export must succeed: \(error)")
+            }
+            do {
+                try export(to: scratchCopy)
+                assertionFailure("exporting onto an existing destination must refuse")
+            } catch {}
+        }
         assert(mountPoint.path.hasPrefix("/Volumes/"))
         // A sparsebundle, not a .dmg: it grows on demand and syncs in bands
         // rather than as one enormous file.

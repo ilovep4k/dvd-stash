@@ -34,6 +34,33 @@ struct VaultRow: View {
                 if scanning || busy { ProgressView().controlSize(.small) }
             }
 
+            // WHERE it is: the vault is one portable file holding every disc
+            // read this Mac has already paid for (chapter frames, scene
+            // stills, scrubs). Knowing its location is what makes backing it
+            // up or carrying it to the next machine a Finder operation.
+            HStack(spacing: 8) {
+                Text(abbreviatedImagePath)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([Vault.imageURL])
+                }
+                .buttonStyle(.link)
+                .font(.caption2)
+                .disabled(!Vault.exists)
+            }
+            // Switching and exporting live on the UNLOCK screen deliberately:
+            // the vault is closed there, and an export of a mounted vault can
+            // be silently corrupt. Quit and reopen to reach them.
+            Text("To export a verified copy or switch to a vault from another Mac, "
+                 + "quit and reopen — both live on the unlock screen, where the "
+                 + "vault is safely closed.")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+
             if mounted {
                 if items.isEmpty {
                     Label(scanning ? "Checking…" : "Nothing left in the clear",
@@ -95,6 +122,12 @@ struct VaultRow: View {
         }
         .padding(8)
         .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private var abbreviatedImagePath: String {
+        let path = Vault.imageURL.path
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return path.hasPrefix(home) ? "~" + path.dropFirst(home.count) : path
     }
 
     private func refresh() {

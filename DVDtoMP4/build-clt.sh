@@ -30,6 +30,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>LSMultipleInstancesProhibited</key><true/>
     <!-- Without declared document types, LaunchServices only passes files at
@@ -53,6 +54,24 @@ PLIST
 
 # HandBrake preset ships inside the app (same as the Xcode build).
 cp ../handbrake/UserPresets.json "$APP/Contents/Resources/"
+
+# App icon: the heart-disc mark, rendered from the SAME SwiftUI view the app
+# draws in its UI (no second copy of the art to drift), packed by iconutil —
+# which ships with the CLT, unlike actool. Best-effort: a failed icon build
+# must not fail the app build.
+if swiftc -O -parse-as-library -sdk "$SDK" -target arm64-apple-macos14.0 \
+    DVDtoMP4/Views/HeartDiscView.swift ../tools/make-icon.swift \
+    -o build/make-icon 2>/dev/null; then
+  rm -rf build/AppIcon.iconset
+  if ./build/make-icon build/AppIcon.iconset \
+      && iconutil -c icns build/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"; then
+    echo "Icon: AppIcon.icns generated from HeartDiscView"
+  else
+    echo "Icon: generation failed — the app builds without one" >&2
+  fi
+else
+  echo "Icon: make-icon did not compile — the app builds without one" >&2
+fi
 
 # Unsandboxed: personal-use app, full user file access, network OK.
 # Prefer the stable local "DVDtoMP4 Dev" cert so TCC grants (Documents access

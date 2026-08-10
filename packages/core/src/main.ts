@@ -6,16 +6,25 @@
 //   STASH_TOKEN     optional shared token (empty = open; bind carefully)
 //   STASH_READONLY  "1" refuses the mutating routes
 import { Core } from './server.js';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const roots = (process.env.STASH_LIBRARY ?? '').split(':').filter(Boolean);
 if (!roots.length) {
   console.error('STASH_LIBRARY is required (colon-separated library roots)');
   process.exit(2);
 }
+// The preset ships with the core — the same file the Mac app imports.
+const here = path.dirname(fileURLToPath(import.meta.url));
+const presetJSON = await readFile(
+  process.env.STASH_PRESET ?? path.join(here, '..', 'presets', 'UserPresets.json'),
+  'utf8').catch(() => '');
 const core = new Core({
   roots,
   token: process.env.STASH_TOKEN || undefined,
   remoteControl: process.env.STASH_READONLY !== '1',
+  presetJSON,
 });
 await core.reload();
 const port = Number(process.env.STASH_PORT ?? 8790);

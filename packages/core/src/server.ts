@@ -9,6 +9,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanLibrary, ScannedProject } from './scan.js';
 import { composeProject, readPreferred, isImagesFolder, ProjectPayload } from './library.js';
+import { JobQueue } from './jobs.js';
+import { Runner, spawnRunner } from './exec.js';
+import { stepScan, stepEncode, stepRipTitle, StepContext } from './steps.js';
 
 /** The eleven kinds, value + label — they TRAVEL in the /titles payload so
  *  adding one here adds it to every client. */
@@ -27,15 +30,26 @@ export interface CoreOptions {
   token?: string;
   /** Off makes the server read-only again (mutating routes 403). */
   remoteControl?: boolean;
+  /** Injectable for tests; defaults to real child processes. */
+  runner?: Runner;
+  /** HandBrake preset JSON (content). */
+  presetJSON?: string;
 }
 
 interface LogEntry { level: 'info' | 'warning' | 'error'; message: string }
+
+async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return {}; }
+}
 
 export class Core {
   private projects: ScannedProject[] = [];
   private payloads: ProjectPayload[] = [];
   private preferred: string[] = [];
   private logRing: LogEntry[] = [];
+  readonly queue = new JobQueue();
   readonly options: CoreOptions;
 
   constructor(options: CoreOptions) {
@@ -117,8 +131,66 @@ export class Core {
     if (control.includes(url.pathname)) {
       if (req.method !== 'POST') return json(405, { error: 'POST only' });
       if (this.options.remoteControl === false) return json(403, { error: 'remote control is off' });
-      // Pipelines are P3; refusing loudly beats pretending.
-      return json(501, { ok: false, error: 'this build is read-only — pipeline steps land in P3' });
+      const body = await readBody(req);
+      switch (url.pathname) {
+        case '/title-kind': {
+          const found = this.project(typeof body.key === 'string' ? body.key : null);
+          if (!found) return json(404, { ok: false, error: 'unknown project' });
+          const title = Number(body.title);
+          const kind = String(body.kind ?? '');
+          if (!Number.isInteger(title) || !TITLE_KINDS.some(k => k.value === kind)) {
+            return json(400, { ok: false, error: 'title + a known kind required' });
+          }
+          await this.setTitleKind(found.scanned, title, kind);
+          return json(200, { ok: true });
+        }
+        case '/queue-clear':
+          this.queue.clearFinished();
+          return json(200, { ok: true });
+        case '/job-cancel': {
+          if (typeof body.id !== 'string') return json(400, { ok: false, error: 'id required' });
+          this.queue.cancel(body.id);
+          return json(200, { ok: true });
+        }
+        case '/step': {
+          const found = this.project(typeof body.key === 'string' ? body.key : null);
+          if (!found) return json(404, { ok: false, error: 'unknown project' });
+          const step = String(body.step ?? '');
+          const runnable: Record<string, (ctx: StepContext) => Promise<string>> = {
+            'scan': stepScan,
+            'encode': stepEncode,
+            'encode-all': stepEncode,
+            'rip-title': stepRipTitle,
+          };
+          const action = runnable[step];
+          if (!action) {
+            // Refusing loudly beats pretending: these land with their phases.
+            return json(501, { ok: false,
+              error: `step "${step}" is not in this build yet` });
+          }
+          const job = this.queue.start(`${step}: ${found.payload.title}`);
+          const ctx: StepContext = {
+            project: found.scanned,
+            run: this.options.runner ?? spawnRunner,
+            presetJSON: this.options.presetJSON ?? '',
+            progress: (fraction, message) => this.queue.update(job.id, fraction, message),
+            log: message => this.log('info', message),
+          };
+          // The request returns immediately; the queue reports progress —
+          // the same shape the Mac app gives the phone.
+          action(ctx).then(async result => {
+            this.queue.finish(job.id, false, result);
+            this.log('info', `${found.payload.title}: ${step} — ${result}`);
+            await this.reload();
+          }).catch(error => {
+            this.queue.finish(job.id, true, String(error?.message ?? error));
+            this.log('error', `${found.payload.title}: ${step} failed — ${error}`);
+          });
+          return json(200, { ok: true, job: job.id });
+        }
+        default:
+          return json(501, { ok: false, error: `${url.pathname} lands with the pipeline wiring` });
+      }
     }
 
     const key = url.searchParams.get('key');
@@ -193,10 +265,27 @@ export class Core {
     }
   }
 
+  /** The one setter: kind choices persist in rip-choices.json beside the
+   *  film, so a phone's change and the ripper read the same file. */
+  private async setTitleKind(project: ScannedProject, title: number, kind: string) {
+    const file = path.join(project.path, 'rip-choices.json');
+    let choices: any = {};
+    try { choices = JSON.parse(await fs.readFile(file, 'utf8')); } catch { /* fresh */ }
+    choices.kinds = { ...(choices.kinds ?? {}), [String(title)]: kind };
+    await fs.writeFile(file, JSON.stringify(choices, null, 2));
+    this.log('info', `${project.folder}: title ${title} kind set to ${kind}`);
+  }
+
   private async discsFor(project: ScannedProject) {
     // Titles come from the stored scan record when one exists; a disc
     // without one is listed unscanned rather than invented.
     const discs = [];
+    // A human override is sticky and never re-proposed over.
+    let choices: any = null;
+    try {
+      choices = JSON.parse(await fs.readFile(
+        path.join(project.path, 'rip-choices.json'), 'utf8'));
+    } catch { /* none saved */ }
     for (const disc of project.discs) {
       const record = await this.scanRecord(project, disc.name);
       discs.push({
@@ -209,8 +298,9 @@ export class Core {
           index: t.index ?? 0,
           duration: t.duration ?? 0,
           chapters: t.chapters ?? 0,
-          kind: t.kind ?? t.role ?? 'feature',
-          kindLabel: TITLE_KINDS.find(k => k.value === (t.kind ?? t.role))?.label
+          kind: choices?.kinds?.[String(t.index)] ?? t.kind ?? t.role ?? 'feature',
+          kindLabel: TITLE_KINDS.find(k =>
+              k.value === (choices?.kinds?.[String(t.index)] ?? t.kind ?? t.role))?.label
             ?? (t.kindLabel ?? 'Main Title'),
           role: t.role ?? 'feature',
           roleReason: t.roleReason ?? '',
@@ -391,7 +481,7 @@ export class Core {
     // list with removable items.
     const owing = this.payloads.filter(p => p.awaitingExport);
     return {
-      jobs: [], gathered: 0, steps: {},
+      jobs: this.queue.list(), gathered: 0, steps: {},
       backlog: owing.length,
       backlogMasters: owing.reduce((n, p) => n + p.masters, 0),
       backlogNames: owing.map(p => p.title).slice(0, 10),

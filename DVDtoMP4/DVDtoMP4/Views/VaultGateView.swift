@@ -97,6 +97,14 @@ struct VaultGateView: View {
             }
         }
         .padding(40)
+        // The width FLOOR is load-bearing: without it, SwiftUI probes this
+        // view's minimum height at near-zero width, and the fixedSize(vertical:
+        // true) blurbs wrap one character per line — a ~4350pt minimum that
+        // inflated the whole window on a fresh launch (measured as a 900x4353
+        // window on an 848pt screen-sharing display, the passphrase field
+        // centred thousands of points below the glass). LockScreenView already
+        // declares its floor; this gate just never had.
+        .frame(minWidth: 480, minHeight: 420)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { focused = .passphrase }
     }

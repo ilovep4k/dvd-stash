@@ -87,6 +87,36 @@ struct DVDtoMP4App: App {
     /// so the server never started and the documented curl harness was dead.
     /// init() runs exactly once and depends on nothing but the environment.
     init() {
+        // Clamp the main window onto the LIVE screen shortly after launch. A
+        // display change between sessions — screen sharing's virtual display,
+        // a projector, a resolution switch — can leave the restored frame (and
+        // the minimum SwiftUI believes) sized for a screen that no longer
+        // exists; measured here as a 900x4353 window on a 1512x848 remote
+        // display, its content centred thousands of points below the screen.
+        // Only fires when the frame genuinely doesn't fit, so a healthy
+        // launch is untouched.
+        // Re-asserted a few times because the hosting view recomputes its
+        // (wrong) minimum after the first clamp — last writer wins, and the
+        // fight self-limits to the first seconds of a launch.
+        for delay in [0.8, 1.6, 3.0, 5.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard let window = NSApp.windows.first(where: { !$0.isSheet && $0.isVisible }),
+                      let screen = window.screen ?? NSScreen.main else { return }
+                let visible = screen.visibleFrame
+                guard window.frame.height > visible.height + 1
+                    || window.frame.width > visible.width + 1
+                    || !visible.intersects(window.frame) else { return }
+                // The app's own floor (ContentView declares 720x520); asserting
+                // it here overrides the stale minimum the restored state carried.
+                window.minSize = NSSize(width: 720, height: 520)
+                window.contentMinSize = NSSize(width: 720, height: 520)
+                let width = min(1200, visible.width)
+                let height = min(820, visible.height)
+                window.setFrame(NSRect(x: visible.midX - width / 2,
+                                       y: visible.midY - height / 2,
+                                       width: width, height: height), display: true)
+            }
+        }
         guard let port = automationPort else { return }
         // Headless automation unlocks itself: it is localhost-only and only
         // exists when the launching environment set the variable, which already
@@ -131,6 +161,14 @@ struct DVDtoMP4App: App {
                     .environment(viewModel)
                     .environment(lock)
                     .onAppear {
+                    // TEMP DEBUG: dump every window so the 4353-tall mystery
+                    // window names itself. Remove after diagnosis.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                        for w in NSApp.windows {
+                            print("WINDOW: '\(w.title)' frame=\(w.frame) visible=\(w.isVisible) "
+                                  + "sheet=\(w.isSheet) min=\(w.contentMinSize) class=\(type(of: w))")
+                        }
+                    }
                     viewModel.checkDependencies()
                     viewModel.loadLibrary()
                     // Anything that has outlived its 30 days in the bin goes

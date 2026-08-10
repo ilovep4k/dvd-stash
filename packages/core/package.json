@@ -1,0 +1,8 @@
+{
+  "name": "@dvdstash/core",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "dist/main.js",
+  "dependencies": {},
+  "devDependencies": {}
+}

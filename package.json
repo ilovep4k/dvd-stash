@@ -1,0 +1,16 @@
+{
+  "name": "dvd-stash",
+  "private": true,
+  "version": "0.1.0",
+  "description": "DVD Stash — universal DVD library manager (web UI + headless core)",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "build": "tsc -b packages/contracts packages/core",
+    "test": "npm run build && node --test packages/contracts/dist/ packages/core/dist/",
+    "core": "npm run build && node packages/core/dist/main.js"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0",
+    "@types/node": "^20.14.0"
+  }
+}

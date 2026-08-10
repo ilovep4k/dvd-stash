@@ -1,5 +1,33 @@
 # CLAUDE.md
 
+## THE UNIVERSAL APP (start here)
+
+This repo is DVD Stash proper: a cross-platform rebuild around a headless
+TypeScript core. The Swift macOS app below remains the reference
+implementation; the core replaces it surface by surface.
+
+- `packages/contracts` — the route contracts + fixtures every backend must
+  pass (`check()` / `checkServer()`). Payload rules that must never break:
+  `cast` stays an array of strings (new facts are SIBLING keys), kinds
+  travel in `/titles`, `/scene-details` never grows `hasDisc`.
+- `packages/core` — the headless server: scanner (five disc layouts,
+  collections), metadata.md parsers (legacy `## IAFD` read forever),
+  pipelines (makemkvcon rip / HandBrakeCLI encode / IFO chapter offsets),
+  the job queue, and the canonical web page (`web/index.html`, extracted
+  from LibraryServer.swift — edit THIS copy now).
+- `packages/ui` — the React port (per-surface plan in its README).
+- `deploy/` — Dockerfile + compose for the NAS.
+
+Run: `npm test` (contract + unit suites; a fixture library on a live
+port), `STASH_LIBRARY=/path npm run core` to serve a real library.
+Rules carried from the Mac app: the viewer is a dumb remote; projects
+resolve by lookup, never path-building; mutating routes are POST-only;
+per-film data lives WITH the film (scan records, rip-choices,
+metadata.md) so a library outlives any one machine or app.
+
+---
+
+
 ## Project Overview
 
 DVDtoMP4 is a macOS SwiftUI application (and companion Python CLI) that converts DVD ISOs to H.265 MP4 files with scene detection and QTGMC deinterlacing. It also supports dropping video files (MKV, MP4, AVI, etc.) for manual scene marking with metadata-plugin integration.

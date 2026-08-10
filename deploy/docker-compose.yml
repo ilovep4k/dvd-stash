@@ -1,0 +1,21 @@
+# DVD Stash on a NAS: map the library share in, pick a token, open the port.
+#   docker compose up -d          # then http://<nas>:8790/?token=<yours>
+services:
+  dvd-stash:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "8790:8790"
+    volumes:
+      # The library root(s) — the same folders the Mac app browses.
+      - /volume1/dvd:/library
+      # Optional: a makemkv install for rip steps (see Dockerfile note).
+      # - /volume1/docker/makemkv:/opt/makemkv:ro
+    environment:
+      STASH_LIBRARY: /library
+      # CHANGE THIS. Empty means anyone who can reach the port can browse.
+      STASH_TOKEN: "pick-a-long-random-string"
+      # "1" refuses every mutating route — a view-only deployment.
+      STASH_READONLY: "0"
+    restart: unless-stopped

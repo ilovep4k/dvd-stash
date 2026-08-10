@@ -169,3 +169,72 @@ test('an unknown step refuses loudly', async () => {
   });
   assert.equal(res.status, 501);
 });
+
+test('metadata search + import run through a plugin end to end', async () => {
+  // A synthetic plugin folder + a fake fetcher serving both pages.
+  const scrapers = await fs.mkdtemp(path.join(os.tmpdir(), 'stash-scrapers-'));
+  await fs.writeFile(path.join(scrapers, 'testsite.json'), JSON.stringify({
+    name: 'TestSite', hosts: ['example.test'], priority: 30,
+    search: {
+      url: 'https://www.example.test/results?q={query}',
+      queryTransforms: [{ regex: ',', with: '' }],
+      readyMarkers: ['id="titleresult"'],
+      rows: "//table[@id='titleresult']//tr",
+      title: './/a', href: './/a/@href', year: './td[2]',
+    },
+    movie: {
+      title: { xpath: '//h1' },
+      cast: { rows: "//div[@class='castbox']", name: './/a' },
+      scenes: { rows: "//table[@id='scenes']//tr", number: './td[1]', performers: './td[2]' },
+    },
+  }));
+  const pages: Record<string, string> = {
+    'https://www.example.test/results?q=River%20Road%201': `
+      <table id="titleresult"><tr><td><a href="https://www.example.test/m/1">River Road 1</a></td><td>2001</td></tr></table>`,
+    'https://www.example.test/m/1': `
+      <h1>River Road 1</h1>
+      <div class="castbox"><a>Rin Adler</a></div>
+      <table id="scenes"><tr><td>1</td><td>Rin Adler</td></tr></table>`,
+  };
+  const metaCore = new Core({
+    roots: [root], scrapers: [scrapers],
+    fetcher: (async (input: any) => new Response(pages[String(input)] ?? '',
+      { status: pages[String(input)] ? 200 : 404 })) as typeof fetch,
+  });
+  await metaCore.reload();
+  const metaServer = metaCore.serve();
+  await new Promise<void>(resolve => metaServer.listen(0, () => resolve()));
+  const addr = metaServer.address();
+  const metaBase = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+  try {
+    const search = await (await fetch(`${metaBase}/metadata-search`, {
+      method: 'POST', body: JSON.stringify({ key: 'River Road 1' }),
+    })).json() as any;
+    assert.equal(search.results?.length, 1, JSON.stringify(search));
+    assert.equal(search.results[0].year, 2001);
+
+    const imported = await (await fetch(`${metaBase}/metadata-import`, {
+      method: 'POST',
+      body: JSON.stringify({ key: 'River Road 1', url: search.results[0].url }),
+    })).json() as any;
+    assert.equal(imported.ok, true, JSON.stringify(imported));
+    const recordText = await fs.readFile(
+      path.join(root, 'River Road 1', 'Metadata', 'scraper-testsite.md'), 'utf8');
+    assert.ok(recordText.includes('### TestSite'), 'per-source record written');
+    // metadata.md existed already, so it was UPSERTED, never rewritten.
+    const md = await fs.readFile(path.join(root, 'River Road 1', 'metadata.md'), 'utf8');
+    assert.ok(md.includes('## Sources'), 'sources section upserted');
+    assert.ok(md.includes('# River Road 1'), 'the original heading survives');
+  } finally {
+    metaServer.close();
+    await fs.rm(scrapers, { recursive: true, force: true });
+  }
+});
+
+test('zero plugins is a clean error, not a crash', async () => {
+  const res = await (await fetch(`${base}/metadata-search`, {
+    method: 'POST', body: JSON.stringify({ key: 'River Road 1' }),
+  })).json() as any;
+  assert.ok(String(res.error ?? '').includes('No metadata plugins'),
+    JSON.stringify(res));
+});

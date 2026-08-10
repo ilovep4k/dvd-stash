@@ -12,6 +12,10 @@ import { composeProject, readPreferred, isImagesFolder, ProjectPayload } from '.
 import { JobQueue } from './jobs.js';
 import { Runner, spawnRunner } from './exec.js';
 import { stepScan, stepEncode, stepRipTitle, StepContext } from './steps.js';
+import { ScraperDefinition, decodeDefinition, creditsDefinition, definitionFor,
+         searchURL, searchIsReady, parseSearch, parseMovie, effectiveSlug } from './scraper.js';
+import { sourceRecord, renderSourceSection, upsertSourceSection,
+         renderFreshMetadata, definitionOrder } from './metadata-import.js';
 
 /** The eleven kinds, value + label — they TRAVEL in the /titles payload so
  *  adding one here adds it to every client. */
@@ -34,6 +38,10 @@ export interface CoreOptions {
   runner?: Runner;
   /** HandBrake preset JSON (content). */
   presetJSON?: string;
+  /** Scraper definitions folder(s); installed plugins live here. */
+  scrapers?: string[];
+  /** Injectable for tests; defaults to global fetch. */
+  fetcher?: typeof fetch;
 }
 
 interface LogEntry { level: 'info' | 'warning' | 'error'; message: string }
@@ -50,6 +58,7 @@ export class Core {
   private preferred: string[] = [];
   private logRing: LogEntry[] = [];
   readonly queue = new JobQueue();
+  private definitions: ScraperDefinition[] = [];
   readonly options: CoreOptions;
 
   constructor(options: CoreOptions) {
@@ -76,6 +85,31 @@ export class Core {
       this.payloads.push(await composeProject(project, { preferred: this.preferred }));
     }
     this.log('info', `Scanned ${this.projects.length} project(s) across ${this.options.roots.length} root(s)`);
+    await this.loadDefinitions();
+  }
+
+  /** Definitions load from the configured folders — the product ships
+   *  EMPTY; a folder that fails to decode is logged with its reason, never
+   *  silently absent. */
+  private async loadDefinitions() {
+    const loaded: ScraperDefinition[] = [];
+    for (const dir of this.options.scrapers ?? []) {
+      for (const entry of await fs.readdir(dir).catch(() => [])) {
+        if (!/\.(json|ya?ml)$/i.test(entry) || entry === 'index.json') continue;
+        try {
+          const text = await fs.readFile(path.join(dir, entry), 'utf8');
+          const { definition, reason } = decodeDefinition(text, entry);
+          if (definition) loaded.push(definition);
+          else this.log('warning', `plugin ${entry} skipped: ${reason}`);
+        } catch (error) {
+          this.log('warning', `plugin ${entry} unreadable: ${error}`);
+        }
+      }
+    }
+    this.definitions = loaded;
+    if (loaded.length) {
+      this.log('info', `${loaded.length} metadata plugin(s) loaded`);
+    }
   }
 
   /** Projects resolve by LOOKUP against the loaded library, never by
@@ -188,6 +222,56 @@ export class Core {
           });
           return json(200, { ok: true, job: job.id });
         }
+        case '/metadata-search': {
+          // The CORE searches — the client only picks. Zero plugins is a
+          // clean error, the same message every surface shows.
+          const credits = creditsDefinition(this.definitions);
+          if (!credits) {
+            return json(200, { error: 'No metadata plugins installed — point '
+              + 'STASH_SCRAPERS at your scrapers folder.' });
+          }
+          const found = this.project(typeof body.key === 'string' ? body.key : null);
+          const query = typeof body.q === 'string' && body.q
+            ? body.q : (found?.payload.title ?? '');
+          const target = searchURL(query, credits);
+          if (!target) return json(200, { error: 'the plugin cannot build a search URL' });
+          try {
+            const doFetch = this.options.fetcher ?? fetch;
+            const page = await (await doFetch(target)).text();
+            if (credits.search && !searchIsReady(page, credits.search)) {
+              return json(200, { query, results: [], error: 'the results page never rendered' });
+            }
+            const results = parseSearch(page, credits, target);
+            return json(200, { query, results });
+          } catch (error) {
+            return json(502, { error: String((error as Error)?.message ?? error) });
+          }
+        }
+        case '/metadata-import': {
+          const found = this.project(typeof body.key === 'string' ? body.key : null);
+          if (!found) return json(404, { ok: false, error: 'unknown project' });
+          const pageURL = typeof body.url === 'string' ? body.url : '';
+          const definition = definitionFor(pageURL, this.definitions);
+          if (!definition) {
+            return json(200, { ok: false,
+              error: `no installed plugin claims ${pageURL || 'that page'}` });
+          }
+          try {
+            const doFetch = this.options.fetcher ?? fetch;
+            const html = typeof body.html === 'string' && body.html
+              ? body.html : await (await doFetch(pageURL)).text();
+            const movie = parseMovie(html, pageURL, definition);
+            if (!movie || !movie.title) {
+              return json(200, { ok: false,
+                error: `${definition.name} matched the page but read no title` });
+            }
+            const messages = await this.writeImport(found.scanned, definition, movie, pageURL);
+            await this.reload();
+            return json(200, { ok: true, messages });
+          } catch (error) {
+            return json(502, { ok: false, error: String((error as Error)?.message ?? error) });
+          }
+        }
         default:
           return json(501, { ok: false, error: `${url.pathname} lands with the pipeline wiring` });
       }
@@ -274,6 +358,44 @@ export class Core {
     choices.kinds = { ...(choices.kinds ?? {}), [String(title)]: kind };
     await fs.writeFile(file, JSON.stringify(choices, null, 2));
     this.log('info', `${project.folder}: title ${title} kind set to ${kind}`);
+  }
+
+  /** The writer's contract, unchanged from the Mac app: per-source record
+   *  overwritten on re-scrape; metadata.md never rewritten — Sources
+   *  upserted, a fresh file rendered whole from every record on disk. */
+  private async writeImport(project: ScannedProject, definition: ScraperDefinition,
+                            movie: import('./scraper.js').ScrapedMovie,
+                            pageURL: string): Promise<string[]> {
+    const messages: string[] = [];
+    const record = sourceRecord(movie, definition, pageURL);
+    const metadataDir = path.join(project.path, 'Metadata');
+    await fs.mkdir(metadataDir, { recursive: true });
+    const block = renderSourceSection(record);
+    await fs.writeFile(
+      path.join(metadataDir, `scraper-${effectiveSlug(definition)}.md`),
+      block.join('\n') + '\n');
+    messages.push(`${definition.name}: ${record.cast.length} cast, `
+      + `${record.scenes.length} scene(s)`);
+    const file = path.join(project.path, 'metadata.md');
+    const fileAlt = path.join(metadataDir, 'metadata.md');
+    const existingPath = await fs.stat(fileAlt).then(() => fileAlt)
+      .catch(() => fs.stat(file).then(() => file).catch(() => null));
+    if (existingPath) {
+      const existing = await fs.readFile(existingPath, 'utf8');
+      const updated = upsertSourceSection(existing, record.name, block);
+      if (updated !== existing) {
+        await fs.writeFile(existingPath, updated);
+        messages.push(`Sources: updated ${record.name}`);
+      }
+    } else {
+      const text = renderFreshMetadata(
+        project.folder.replace(/\s*\((19|20)\d{2}\)\s*$/, ''),
+        [record], definitionOrder(this.definitions),
+        creditsDefinition(this.definitions)?.name ?? null);
+      await fs.writeFile(file, text);
+      messages.push('Metadata created: metadata.md');
+    }
+    return messages;
   }
 
   private async discsFor(project: ScannedProject) {

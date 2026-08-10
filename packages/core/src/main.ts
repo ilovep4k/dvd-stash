@@ -25,6 +25,9 @@ const core = new Core({
   token: process.env.STASH_TOKEN || undefined,
   remoteControl: process.env.STASH_READONLY !== '1',
   presetJSON,
+  // The product ships EMPTY: definitions come from wherever the user points
+  // this — the plugins repo checkout, an installed folder, a mounted volume.
+  scrapers: (process.env.STASH_SCRAPERS ?? '').split(':').filter(Boolean),
 });
 await core.reload();
 const port = Number(process.env.STASH_PORT ?? 8790);

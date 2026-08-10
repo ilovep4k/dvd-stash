@@ -181,3 +181,39 @@ async function readChoices(project: ScannedProject): Promise<any | null> {
       path.join(project.path, 'rip-choices.json'), 'utf8'));
   } catch { return null; }
 }
+
+// MARK: cadence + thumbnails
+
+/** The idet probe: ~500 frames classified by ffmpeg answer the real 60fps
+ *  question the disc header lies about — interlaced (true 60fps on
+ *  deinterlace), telecine (3:2 pulldown film, 24p content), or progressive.
+ *  Probed once, stored in the scan record where a wrong answer can be
+ *  corrected; a filename can't be. */
+export async function probeCadence(videoTS: string, run: Runner):
+    Promise<{ fieldCadence: string; fpsClass: string; fieldCadenceDetail: string } | null> {
+  const { promises: pfs } = await import('node:fs');
+  const entries = await pfs.readdir(videoTS).catch(() => [] as string[]);
+  const vob = entries.filter(e => /^VTS_\d\d_[1-9]\.VOB$/i.test(e)).sort()[0];
+  if (!vob) return null;
+  const lines: string[] = [];
+  await run('ffmpeg', ['-hide_banner', '-i', path.join(videoTS, vob),
+                       '-vf', 'idet', '-frames:v', '500', '-an', '-f', 'null', '-'],
+            line => lines.push(line));
+  const text = lines.join('\n');
+  const multi = /Multi frame detection: TFF:\s*(\d+)\s*BFF:\s*(\d+)\s*Progressive:\s*(\d+)/.exec(text);
+  const repeated = /Repeated Fields: Neither:\s*(\d+)\s*Top:\s*(\d+)\s*Bottom:\s*(\d+)/.exec(text);
+  if (!multi) return null;
+  const tff = Number(multi[1]); const bff = Number(multi[2]); const prog = Number(multi[3]);
+  const frames = tff + bff + prog || 1;
+  const repeats = repeated ? Number(repeated[2]) + Number(repeated[3]) : 0;
+  const detail = `idet: TFF ${tff}, BFF ${bff}, progressive ${prog}`
+    + (repeats ? `, repeated ${repeats}` : '');
+  // Telecine shows repeated fields; true interlace dominates the multi count.
+  if (repeats > frames * 0.12) {
+    return { fieldCadence: 'telecine', fpsClass: '24p', fieldCadenceDetail: detail };
+  }
+  if (tff + bff > prog) {
+    return { fieldCadence: 'interlaced', fpsClass: '60fps', fieldCadenceDetail: detail };
+  }
+  return { fieldCadence: 'progressive', fpsClass: '30fps', fieldCadenceDetail: detail };
+}

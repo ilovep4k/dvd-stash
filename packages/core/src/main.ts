@@ -28,6 +28,10 @@ const core = new Core({
   // The product ships EMPTY: definitions come from wherever the user points
   // this — the plugins repo checkout, an installed folder, a mounted volume.
   scrapers: (process.env.STASH_SCRAPERS ?? '').split(':').filter(Boolean),
+  // The derived-data home — /config in docker. The Mac vault's contents
+  // without the vault: privacy at rest is the host's, portability is
+  // "copy the folder".
+  dataDir: process.env.STASH_DATA || `${process.env.HOME ?? '.'}/.dvd-stash`,
 });
 await core.reload();
 const port = Number(process.env.STASH_PORT ?? 8790);

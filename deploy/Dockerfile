@@ -26,6 +26,8 @@ COPY --from=build /app/packages/core/package.json ./packages/core/
 COPY packages/core/web ./packages/core/web
 COPY packages/core/presets ./packages/core/presets
 ENV STASH_LIBRARY=/library
+ENV STASH_DATA=/config
+ENV STASH_SCRAPERS=/config/scrapers
 ENV STASH_PORT=8790
 ENV PATH="/opt/makemkv/bin:${PATH}"
 EXPOSE 8790

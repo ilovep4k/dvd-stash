@@ -10,6 +10,10 @@ services:
     volumes:
       # The library root(s) — the same folders the Mac app browses.
       - /volume1/dvd:/library
+      # App data: thumbnail caches, logs, installed metadata plugins.
+      # This is the whole "vault" in docker terms — back this folder up,
+      # move it, done; encrypt at the volume level if the host needs it.
+      - /volume1/docker/dvd-stash:/config
       # Optional: a makemkv install for rip steps (see Dockerfile note).
       # - /volume1/docker/makemkv:/opt/makemkv:ro
     environment:

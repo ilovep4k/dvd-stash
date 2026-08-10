@@ -11,7 +11,8 @@ import { scanLibrary, ScannedProject } from './scan.js';
 import { composeProject, readPreferred, isImagesFolder, ProjectPayload } from './library.js';
 import { JobQueue } from './jobs.js';
 import { Runner, spawnRunner } from './exec.js';
-import { stepScan, stepEncode, stepRipTitle, StepContext } from './steps.js';
+import { stepScan, stepEncode, stepRipTitle, StepContext, safeName, probeCadence } from './steps.js';
+import { resolveVideoTS, planThumbs, generateThumbs, thumbPath } from './thumbs.js';
 import { ScraperDefinition, decodeDefinition, creditsDefinition, definitionFor,
          searchURL, searchIsReady, parseSearch, parseMovie, effectiveSlug } from './scraper.js';
 import { sourceRecord, renderSourceSection, upsertSourceSection,
@@ -42,6 +43,10 @@ export interface CoreOptions {
   scrapers?: string[];
   /** Injectable for tests; defaults to global fetch. */
   fetcher?: typeof fetch;
+  /** Derived-data home (thumb cache, logs) — /config in docker. What the
+   *  Mac app kept in its vault lives here; privacy at rest is the HOST's
+   *  job (volume encryption), portability is "copy the folder". */
+  dataDir?: string;
 }
 
 interface LogEntry { level: 'info' | 'warning' | 'error'; message: string }
@@ -195,6 +200,13 @@ export class Core {
             'encode': stepEncode,
             'encode-all': stepEncode,
             'rip-title': stepRipTitle,
+            'thumbs': (ctx: StepContext) => this.stepThumbs(ctx),
+            // Organize family — dynamic imports keep the registration inside
+            // this one block (the map is the single place steps are named).
+            'tidy': ctx => import('./organize.js').then(m => m.stepTidy(ctx)),
+            'scenes': ctx => import('./organize.js').then(m => m.stepScenes(ctx)),
+            'rename': ctx => import('./organize.js').then(m => m.stepRename(ctx)),
+            'full': ctx => import('./organize.js').then(m => m.stepFull(ctx)),
           };
           const action = runnable[step];
           if (!action) {
@@ -321,9 +333,17 @@ export class Core {
         const found = this.project(key);
         if (!found) return json(404, { error: 'unknown project' });
         // Never GENERATES frames — a minute of disc work is the wrong thing
-        // for a page-load to start. Says what exists.
-        return json(200, { scanned: false, title: 0, thumbsReady: false,
-                           titles: [], chapters: [], groups: [] });
+        // for a page-load to start. Says what exists; POST /step thumbs makes.
+        return json(200, await this.chaptersFor(found.scanned));
+      }
+      case '/thumb': {
+        const found = this.project(key);
+        const disc = found?.scanned.discs[0];
+        if (!found || !disc || !this.options.dataDir) return json(404, { error: 'no thumb' });
+        const file = thumbPath(this.options.dataDir, disc.name,
+                               Number(url.searchParams.get('title') ?? 1),
+                               Number(url.searchParams.get('chapter') ?? 1));
+        return this.sendFile(res, file);
       }
       case '/scene-details':
         return json(200, await this.sceneDetails(url.searchParams.get('path') ?? ''));
@@ -449,6 +469,89 @@ export class Core {
       }
     } catch { /* no Metadata dir */ }
     return null;
+  }
+
+  /** The ripper's data: titles from the scan record, chapter rows with
+   *  hasThumb answered by the CACHE (existence = paid for), groups from
+   *  rip-choices. */
+  private async chaptersFor(project: ScannedProject) {
+    const disc = project.discs[0];
+    const record = disc ? await this.scanRecord(project, disc.name) : null;
+    if (!disc || !record) {
+      return { scanned: false, title: 0, thumbsReady: false,
+               titles: [], chapters: [], groups: [] };
+    }
+    const main = (record.titles ?? []).find((t: any) => t.index === record.mainTitle)
+      ?? record.titles?.[0];
+    const choices = await this.readChoicesFile(project);
+    const starts = new Set<number>((choices?.groups ?? []).map((g: any) => g.from));
+    const chapters = [];
+    let thumbs = 0;
+    const count = main?.chapters ?? 0;
+    for (let i = 1; i <= count; i += 1) {
+      const hasThumb = this.options.dataDir
+        ? await fs.stat(thumbPath(this.options.dataDir, disc.name, main.index, i))
+            .then(() => true).catch(() => false)
+        : false;
+      if (hasThumb) thumbs += 1;
+      chapters.push({
+        index: i,
+        duration: count ? Math.round((main.duration ?? 0) / count) : 0,
+        start: starts.has(i),
+        ignored: false,
+        hasThumb,
+        name: main.chapterNames?.[i - 1] ?? '',
+      });
+    }
+    return {
+      scanned: true,
+      title: main?.index ?? 0,
+      thumbsReady: count > 0 && thumbs === count,
+      titles: (record.titles ?? []).map((t: any) => ({
+        index: t.index, duration: t.duration, chapters: t.chapters,
+      })),
+      chapters,
+      groups: (choices?.groups ?? []).map((g: any, i: number) => ({
+        label: g.label ?? `Scene ${i + 1}`, from: g.from ?? 1, to: g.to ?? count,
+        duration: g.duration ?? 0,
+        performer: Array.isArray(g.performers) ? g.performers.join(' & ')
+          : (g.performer ?? ''),
+      })),
+    };
+  }
+
+  private async readChoicesFile(project: ScannedProject): Promise<any | null> {
+    try {
+      return JSON.parse(await fs.readFile(
+        path.join(project.path, 'rip-choices.json'), 'utf8'));
+    } catch { return null; }
+  }
+
+  /** Generate the chapter-frame cache for the main title — the step a
+   *  client names; /chapters then reports what exists. */
+  async stepThumbs(ctx: StepContext): Promise<string> {
+    const disc = ctx.project.discs[0];
+    if (!disc) return 'no disc';
+    if (!this.options.dataDir) return 'no data dir configured (STASH_DATA)';
+    const record = await this.scanRecord(ctx.project, disc.name);
+    if (!record) return 'scan the disc first';
+    const resolved = await resolveVideoTS(disc, ctx.run);
+    if ('error' in resolved) return `source unavailable: ${resolved.error}`;
+    // Cadence rides the same resolution — probed once, stored in the record.
+    if (!record.fieldCadence) {
+      const cadence = await probeCadence(resolved.dir, ctx.run);
+      if (cadence) {
+        Object.assign(record, cadence);
+        await fs.writeFile(
+          path.join(ctx.project.path, 'Metadata', `scan-${safeName(disc.name)}.json`),
+          JSON.stringify(record, null, 2));
+      }
+    }
+    const plan = await planThumbs(resolved.dir, this.options.dataDir, disc.name,
+                                  record.mainTitle ?? 1);
+    if ('error' in plan) return `no thumbnails: ${plan.error}`;
+    const made = await generateThumbs(plan, ctx.run, ctx.progress);
+    return `${made.made} frame(s) decoded, ${made.failed} failed`;
   }
 
   private async planFor(project: ScannedProject) {

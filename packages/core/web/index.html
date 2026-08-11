@@ -393,14 +393,43 @@
               margin-bottom:16px; }
   .viacredit { color:var(--dim); font-size:10px; }
 
-  .back { display:none; }
+  /* Mobile sticky header — collection icon / title / eye / actions. Hidden on
+     a real screen, where the sidebar and the Manage box already do these jobs. */
+  #mhead, #scrim { display:none; }
+  .mmenu { display:none; }
   @media (max-width: 820px) {
     #app { grid-template-columns:1fr; }
     #sidebar { border-right:none; }
     body.viewing #sidebar { display:none; }
     body:not(.viewing) #detail { display:none; }
-    .back { display:inline-flex; align-items:center; gap:5px; background:none; border:none;
-            color:var(--sel); font-size:14px; cursor:pointer; padding:14px 20px 0; }
+    /* Sticky works because #detail is the scroll container — the title and the
+       actions never scroll out of reach. */
+    #mhead { display:grid; grid-template-columns:auto 1fr auto auto; align-items:center;
+             gap:6px; position:sticky; top:0; z-index:30; background:var(--panel);
+             border-bottom:1px solid var(--line); padding:8px 10px;
+             padding-top:max(8px, env(safe-area-inset-top)); }
+    .mtitle { font-size:15px; font-weight:600; text-align:center; min-width:0;
+              overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .mico { flex:none; width:36px; height:31px; display:flex; align-items:center;
+            justify-content:center; border:1px solid var(--line); border-radius:7px;
+            background:var(--bg); color:var(--fg); cursor:pointer; font-size:15px; padding:0; }
+    .mico.on { background:var(--sel); border-color:var(--sel); color:#fff; }
+    /* The 3-dot dropdown, anchored to the sticky header (sticky is positioned). */
+    .mmenu.open { display:flex; }
+    .mmenu { position:absolute; right:8px; top:calc(100% + 4px); flex-direction:column;
+             gap:2px; min-width:210px; padding:6px; background:var(--panel);
+             border:1px solid var(--line); border-radius:9px; z-index:31;
+             box-shadow:0 8px 24px rgba(0,0,0,.25); }
+    .mmenu button { text-align:left; background:none; border:0; padding:9px 10px;
+                    border-radius:6px; font-size:13px; cursor:pointer; }
+    .mmenu button:hover { background:var(--hover); }
+    /* The collection icon slides the library in OVER the page — a menu, not a
+       navigation: pick a title and it closes, tap the scrim and nothing moved. */
+    body.viewing.menuopen #sidebar { display:flex; position:fixed; inset:0 18% 0 0;
+             z-index:40; border-right:1px solid var(--line);
+             box-shadow:0 0 40px rgba(0,0,0,.4); }
+    body.viewing.menuopen #scrim { display:block; position:fixed; inset:0; z-index:39;
+             background:rgba(0,0,0,.3); }
     .dhead { grid-template-columns:minmax(0,1fr);
              grid-template-areas:"cover" "meta" "cast";
              gap:14px; padding-top:12px; }
@@ -439,6 +468,7 @@
   </div>
   <div id="detail"><div class="empty" id="empty">Loading…</div></div>
 </div>
+<div id="scrim"></div>
 
 <!-- One playback path, not two. The bare player dialog that used to live here
      went dead the moment play() started opening the scene sheet — and a video
@@ -655,6 +685,7 @@ function select(p, push) {
   current = p;
   coverIndex = 0;
   document.body.classList.add('viewing');
+  document.body.classList.remove('menuopen');   // picking a title closes the slide-over
   renderList();
   renderDetail();
   detailEl.scrollTop = 0;
@@ -665,17 +696,11 @@ function select(p, push) {
   }
 }
 
-/// What the in-page back arrow does. history.back() only if WE put the list
-/// behind us — open a title link cold and there is no list entry, so going
-/// back would leave the library for whatever the phone was showing before.
-function backToList() {
-  if (pushed > 0) { pushed--; history.back(); } else { goList(); }
-}
-
 /// Back to the list. Pushes only when we're on a title, so repeated taps
 /// can't stack empty entries you then have to press Back through.
 function goList(push) {
   document.body.classList.remove('viewing');
+  document.body.classList.remove('menuopen');
   if (push !== false && location.hash) {
     pushed++;
     history.pushState({}, '', location.pathname + location.search);
@@ -695,6 +720,16 @@ function applyRoute() {
 /// `pushed` (declared above) counts entries THIS page created — history.length
 /// also counts pages the browser visited before the library was opened.
 window.addEventListener('popstate', () => { if (pushed > 0) pushed--; applyRoute(); });
+
+// The slide-over's scrim, and the 3-dot menu's outside-tap close. The menu's
+// own buttons run their handlers first (element onclick fires before this
+// bubbled listener), then the menu folds — a tap always does one thing.
+el('scrim').onclick = () => document.body.classList.remove('menuopen');
+document.addEventListener('click', e => {
+  const mm = document.getElementById('mmenu');
+  if (mm && mm.classList.contains('open') && !(e.target.closest && e.target.closest('#mMore')))
+    mm.classList.remove('open');
+});
 
 // Clicking a pill drives the search box, exactly like the Mac's pills drive
 // viewModel.librarySearch.
@@ -773,7 +808,36 @@ function renderDetail() {
   else if (p.awaitingExport) pills += pill('Needs MP4', 'needs-mp4', 'orange');
   if (p.organized) pills += pill('Organized', '');
 
-  let html = '<button class="back" id="back">&#8249; Library</button><div class="dhead">';
+  // The phone's sticky header: collection icon (opens the library as a
+  // slide-over), the title, the eye (blur covers — same switch as the
+  // sidebar's checkbox, surfaced where a phone needs it), and the 3-dot menu.
+  // The menu holds the SAME buttons as the Manage box below — data-step /
+  // data-act, so one wiring pass covers both copies and they cannot drift.
+  const more = [
+        '<button class="btn" data-step="tidy">Tidy</button>',
+        '<button class="btn" data-step="scan">Scan Disc</button>',
+        '<button class="btn" data-step="scrape-all">Scrape All</button>',
+        '<button class="btn" data-act="find">Find Metadata'
+          + (p.noBreakdown ? ' &#9888;' : '') + '</button>',
+        '<button class="btn" data-step="scenes">Detect Scenes</button>',
+        '<button class="btn" data-step="rip-all">Rip All Titles</button>',
+        '<button class="btn" data-step="rip-title">Rip Main Title</button>',
+        '<button class="btn" data-act="ripper">Scene Ripper&hellip;</button>',
+        p.masters ? '<button class="btn" data-step="encode">Encode ' + p.masters
+                    + ' to MP4</button>' : '',
+        '<button class="btn" data-act="rename">Rename&hellip;</button>',
+  ].filter(Boolean);
+
+  let html = '<div id="mhead">'
+        + '<button class="mico" id="mLib" title="Library">&#128192;</button>'
+        + '<div class="mtitle">' + esc(p.title) + '</div>'
+        + '<button class="mico' + (blurToggle.checked ? ' on' : '') + '" id="mEye"'
+        + ' title="' + (blurToggle.checked ? 'Show' : 'Hide') + ' covers">&#128065;&#65039;</button>'
+        + '<button class="mico" id="mMore" title="Actions">&#8943;</button>'
+        + '<div class="mmenu" id="mmenu">'
+        + '<button data-step="full">Organize</button>' + more.join('')
+        + '</div></div>';
+  html += '<div class="dhead">';
   html += '<div class="covercol">';
   // A swipe deck rather than one <img>: every artwork sits side by side and
   // the track slides, so a drag on a phone moves between them the way a photo
@@ -810,21 +874,8 @@ function renderDetail() {
   //
   // So the Mac's HIERARCHY is what gets mirrored, not its pixel layout. One
   // prominent action, exactly as there, and the rest folded — with the count
-  // on the summary so nothing has silently gone missing.
-  const more = [
-        '<button class="btn" data-step="tidy">Tidy</button>',
-        '<button class="btn" data-step="scan">Scan Disc</button>',
-        '<button class="btn" data-step="scrape-all">Scrape All</button>',
-        '<button class="btn" id="doFind">Find Metadata'
-          + (p.noBreakdown ? ' &#9888;' : '') + '</button>',
-        '<button class="btn" data-step="scenes">Detect Scenes</button>',
-        '<button class="btn" data-step="rip-all">Rip All Titles</button>',
-        '<button class="btn" data-step="rip-title">Rip Main Title</button>',
-        '<button class="btn" id="doRipper">Scene Ripper&hellip;</button>',
-        p.masters ? '<button class="btn" data-step="encode">Encode ' + p.masters
-                    + ' to MP4</button>' : '',
-        '<button class="btn" id="doRename">Rename&hellip;</button>',
-  ].filter(Boolean);
+  // on the summary so nothing has silently gone missing. (`more` is built
+  // above, because the sticky header's 3-dot menu shows the same list.)
   html += '<div class="actions">'
         + '<button class="btn primary" data-step="full">Organize</button></div>'
         // Left open when the metadata is the thing that needs doing — the
@@ -934,8 +985,15 @@ function renderDetail() {
 
   d.innerHTML = html;
 
-  const back = document.getElementById('back');
-  if (back) back.onclick = backToList;
+  // Sticky-header controls. The eye drives the SAME checkbox as the sidebar's
+  // Blur toggle — one switch, two handles — and its change handler re-renders,
+  // which rebuilds this header with the icon's on/off state fresh.
+  el('mLib').onclick = () => document.body.classList.add('menuopen');
+  el('mEye').onclick = () => {
+    blurToggle.checked = !blurToggle.checked;
+    blurToggle.dispatchEvent(new Event('change'));
+  };
+  el('mMore').onclick = e => { e.stopPropagation(); el('mmenu').classList.toggle('open'); };
   // A face filters the library by that performer, exactly as their name pill
   // does on the Mac — the reason you clicked them is to see what else they're in.
   d.querySelectorAll('.face[data-cast]').forEach(b => {
@@ -954,19 +1012,20 @@ function renderDetail() {
   d.querySelectorAll('[data-step]').forEach(b => {
     b.onclick = () => runStep(b.dataset.step, LABEL[b.dataset.step] || b.dataset.step);
   });
-  const fnd = document.getElementById('doFind');
-  if (fnd) fnd.onclick = openFinder;
-  const ren = document.getElementById('doRename');
-  if (ren) ren.onclick = async () => {
-    const name = prompt('Rename folder. This drives title, metadata and organize:', p.title);
-    if (!name || name === p.title) return;
-    try { await post('/step', { key: p.key, step: 'rename', name }); toast('Renamed'); await reload(); }
-    catch (e) { toast('Rename failed: ' + e.message, 5000); }
-  };
+  // data-act buttons exist twice — Manage box and the 3-dot menu — which is
+  // why these are querySelectorAll and not ids: ids can't be duplicated.
+  d.querySelectorAll('[data-act="find"]').forEach(b => { b.onclick = openFinder; });
+  d.querySelectorAll('[data-act="ripper"]').forEach(b => { b.onclick = () => openRipper(p); });
+  d.querySelectorAll('[data-act="rename"]').forEach(b => {
+    b.onclick = async () => {
+      const name = prompt('Rename folder. This drives title, metadata and organize:', p.title);
+      if (!name || name === p.title) return;
+      try { await post('/step', { key: p.key, step: 'rename', name }); toast('Renamed'); await reload(); }
+      catch (e) { toast('Rename failed: ' + e.message, 5000); }
+    };
+  });
   const fls = document.getElementById('doFiles');
   if (fls) fls.onclick = () => { fls.remove(); renderTree(p); };
-  const rip = document.getElementById('doRipper');
-  if (rip) rip.onclick = () => openRipper(p);
   loadTitles(p);
   loadPlan(p);
   loadImages(p, '');
@@ -1775,7 +1834,10 @@ function renderSceneDetails(d, path) {
   const defaultSource = hasMP4 ? 'mp4' : 'master';
 
   html += '<div class="sdplayer">';
-  html += '<video id="sdvid" controls playsinline style="width:100%; display:block; background:#000;"></video>';
+  // Muted by default — a tapped scene must never announce itself to the room.
+  // Unmuting is one tap on the player's own control, and the choice sticks
+  // while you switch copies (the property lives on the element, not the src).
+  html += '<video id="sdvid" controls muted playsinline style="width:100%; display:block; background:#000;"></video>';
   html += '</div>';
 
   if (sources.length > 1) {
@@ -1806,6 +1868,7 @@ function renderSceneDetails(d, path) {
   // Wire up video source. A master is MKV, which no browser opens, so it goes
   // through /stream and the Mac remuxes or transcodes on the way out.
   const sdvid = el('sdvid');
+  sdvid.muted = true;   // belt over the attribute: innerHTML-parsed `muted` is flaky in Chrome
   const loadSource = (source) => {
     const videoPath = source === 'mp4' ? d.mp4Path : d.masterPath;
     // Neither copy playable is a real state — a .mov scene is not an MP4 and

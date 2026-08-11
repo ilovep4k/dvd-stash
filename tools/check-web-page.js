@@ -26,7 +26,9 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const SWIFT = path.join(__dirname, '..', 'DVDtoMP4', 'DVDtoMP4', 'Services', 'LibraryServer.swift');
+// The canonical page is the core's web/index.html now (extracted from
+// LibraryServer.swift — CLAUDE.md: "edit THIS copy"). Check the copy that ships.
+const SWIFT = path.join(__dirname, '..', 'packages', 'core', 'web', 'index.html');
 let failures = 0;
 const check = (ok, label) => {
   console.log((ok ? '  ok   ' : '  MISS ') + label);
@@ -256,7 +258,10 @@ const want = {
   'metadata banner': 'Metadata needs you',
   'Scene Plan box': 'id="planbox"',
   'Files box': 'id="doFiles"',
-  'Scene Ripper button': 'id="doRipper"',
+  'Scene Ripper button': 'data-act="ripper"',
+  'sticky header': 'id="mhead"',
+  'header action menu': 'id="mmenu"',
+  'header eye toggle': 'id="mEye"',
   'Scrape All button': 'data-step="scrape-all"',
   'scene card': 'class="scard"',
   'scene thumbnail request': '/scene-thumb?',
@@ -271,6 +276,7 @@ for (const [label, needle] of Object.entries(want)) check(r.full.includes(needle
 // throws. So run it, against the shapes that differ.
 check(r.sheetBoth.includes('<video') && /MP4/.test(r.sheetBoth) && /Master/.test(r.sheetBoth),
       'scene sheet: both copies get a source switch');
+check(/<video[^>]* muted/.test(r.sheetBoth), 'scene sheet: the player starts muted');
 check(!/class="sdsource"/.test(r.sheetMP4),
       'scene sheet: one copy draws no switch to nothing');
 check(r.sheetBoth.includes('Scene 2') && r.sheetBoth.includes('A Performer'),

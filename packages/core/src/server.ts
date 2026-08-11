@@ -80,7 +80,14 @@ export class Core {
   async reload() {
     const all: ScannedProject[] = [];
     for (const root of this.options.roots) {
-      all.push(...await scanLibrary(root));
+      try {
+        all.push(...await scanLibrary(root));
+      } catch (error) {
+        // Loud, and in /log where a browser can see it: an unreadable root
+        // costs the whole library and must never look like an empty one.
+        this.log('error', `library root failed: ${(error as Error).message}`);
+        continue;
+      }
       const preferred = await readPreferred(root);
       if (preferred.length) this.preferred = preferred;
     }

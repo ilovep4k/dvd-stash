@@ -39,12 +39,16 @@ const DISC_CONTAINER = /^(?:(?:disc|dvd|volume|part)[\s_-]*)?(?:\d+|one|two|thre
 // must not read as a source.
 const MASTER_FOLDER = 'mkv';
 
-async function entries(dir: string) {
+async function entries(dir: string, loud = false) {
   try {
     return (await readdir(dir, { withFileTypes: true }))
       .filter(e => !e.name.startsWith('.') && e.name.toLowerCase() !== '@eadir');
-  } catch {
-    return []; // an unreadable dir scans as empty; the caller decides what that means
+  } catch (error) {
+    // An unreadable SUBFOLDER scans as empty; an unreadable ROOT must throw —
+    // "library empty" and "library unreadable" are different answers and
+    // only one of them should ever be silent.
+    if (loud) throw new Error(`cannot read ${dir}: ${(error as Error).message}`);
+    return [];
   }
 }
 
@@ -143,7 +147,8 @@ async function scanProject(folder: string, collection: string): Promise<ScannedP
 /// the projects, tagged with the raw parent folder name.
 export async function scanLibrary(root: string): Promise<ScannedProject[]> {
   const projects: ScannedProject[] = [];
-  for (const name of await subdirNames(root)) {
+  const rootEntries = await entries(root, true);   // the ROOT is loud
+  for (const name of rootEntries.filter(e => e.isDirectory()).map(e => e.name)) {
     if (SKIP_NAMES.has(name.toLowerCase())) continue;
     const child = path.join(root, name);
     if (name.startsWith('!') || name.startsWith('~')) {

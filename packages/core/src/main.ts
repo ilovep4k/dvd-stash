@@ -35,7 +35,18 @@ const core = new Core({
 });
 await core.reload();
 const port = Number(process.env.STASH_PORT ?? 8790);
-core.serve().listen(port, () => {
-  console.log(`dvd-stash core: http://0.0.0.0:${port}/`
-    + (process.env.STASH_TOKEN ? `?token=${process.env.STASH_TOKEN}` : ''));
+// Bind every interface EXPLICITLY and say every address the server answers
+// on — "localhost doesn't resolve" usually means the server never started,
+// and a startup line that names the LAN URL is the difference between that
+// being obvious and being a mystery. macOS's firewall will ask once to
+// allow node incoming connections; LAN access needs that Allow.
+const { networkInterfaces } = await import('node:os');
+core.serve().listen(port, '0.0.0.0', () => {
+  const suffix = process.env.STASH_TOKEN ? `?token=${process.env.STASH_TOKEN}` : '';
+  const lan = Object.values(networkInterfaces()).flat()
+    .filter(i => i && !i.internal && i.family === 'IPv4')
+    .map(i => i!.address);
+  console.log(`dvd-stash core listening:`);
+  console.log(`  http://localhost:${port}/${suffix}`);
+  for (const address of lan) console.log(`  http://${address}:${port}/${suffix}`);
 });

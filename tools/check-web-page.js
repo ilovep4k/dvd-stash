@@ -128,7 +128,7 @@ const store = {};
 const sandbox = {
   console, REAL: real || [], FULL, BARE, report: { failures: 0 },
   document: {
-    body: { classList: { add() {}, remove() {}, contains() { return false; } } },
+    body: { classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } } },
     getElementById(id) { return store[id] || (store[id] = mkEl(id)); },
     createElement() { return mkEl('new'); }, createDocumentFragment() { return mkEl('frag'); },
     querySelectorAll() { return []; }, querySelector() { return null; }, addEventListener() {},
@@ -236,6 +236,24 @@ report.favourites = el('favbody').innerHTML;
 favoritesData = { page: 0, pageCount: 0, total: 0, items: [] };
 renderFavorites();
 report.favouritesEmpty = el('favbody').innerHTML;
+
+// The activity toast, in its three shapes: a running rip with progress, a
+// running step (organize/scan — no rip), and idle, where it must vanish and
+// hand the corner back to the Queue pill.
+queueState = { jobs: [{ id: 1, name: 'Rip River Road 2', message: 'Title 1 of 3',
+                        running: true, progress: 0.42 }],
+               gathered: 0, steps: { 'lib/Other Film': { step: 'Organize', progress: 0.5 } } };
+renderActivity();
+report.activity = el('abar').hidden ? '' : el('abar').innerHTML;
+report.activityQbtnHidden = el('qbtn').hidden;
+queueState = { jobs: [], gathered: 0,
+               steps: { 'lib/River Road 3': { step: 'Scanning disc', progress: 0.2 } } };
+renderActivity();
+report.activityStep = el('abar').hidden ? '' : el('abar').innerHTML;
+queueState = { jobs: [], gathered: 0, steps: {} };
+renderActivity();
+report.activityIdle = !el('abar').hidden;
+report.activityQbtnBack = el('qbtn').hidden;
 `;
 try {
   vm.createContext(sandbox);
@@ -390,6 +408,20 @@ check(/value="junk" selected>/.test(r.kindJunk)
 check(!/<select/.test(r.kindNoList) && /class="pill plain"/.test(r.kindNoList)
       && r.kindNoList.includes('Bonus Scene'),
       'kind picker: no list from the Mac draws a label, never an empty menu');
+
+// The activity toast, RENDERED in its three shapes.
+check(r.activity.includes('Rip River Road 2') && r.activity.includes('42%')
+      && r.activity.includes('width:42%') && r.activity.includes('Title 1 of 3'),
+      'activity toast: names the running rip, its stage, and its progress');
+check(r.activity.includes('+1 more'),
+      'activity toast: counts the work behind the lead job');
+check(r.activityQbtnHidden === true,
+      'activity toast: replaces the Queue pill while work runs');
+check(r.activityStep.includes('River Road 3') && r.activityStep.includes('Scanning disc')
+      && r.activityStep.includes('width:20%'),
+      'activity toast: a step without a rip still shows, with its progress');
+check(r.activityIdle === false && r.activityQbtnBack === false,
+      'activity toast: idle hides it and hands back the Queue pill');
 
 check(r.favourites.includes('class="sfav"'), 'favourites: a hearted scene shows its star');
 check(r.favourites.includes('via A Performer') &&

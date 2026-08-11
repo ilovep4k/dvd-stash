@@ -337,6 +337,28 @@
           padding:10px 16px; font-size:13px; border:1px solid var(--line); background:#fff;
           color:var(--fg); cursor:pointer; box-shadow:0 6px 20px rgba(0,0,0,.16); }
   .qbtn.busy { background:var(--sel); border-color:var(--sel); color:#fff; }
+  /* The activity toast: whatever is running, named, with its progress, pinned
+     to the bottom for as long as the work lasts. Dark like .toast — ongoing
+     work is a notification over the page, not part of it. It REPLACES the
+     Queue pill while visible (one control at a time; tapping it opens the
+     same queue), which is why .working moves the bell up out of its spot. */
+  .abar { position:fixed; left:50%; transform:translateX(-50%); bottom:16px; z-index:55;
+          width:min(520px, calc(100vw - 32px)); text-align:left;
+          background:#2a2a2c; color:#f5f5f7; border:0; border-radius:11px;
+          padding:10px 14px 12px; font:inherit; font-size:13px; cursor:pointer;
+          box-shadow:0 8px 26px rgba(0,0,0,.3); }
+  .arow { display:flex; gap:10px; align-items:baseline; }
+  .aname { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis;
+           white-space:nowrap; font-weight:600; }
+  .amsg { display:block; color:#b9b9be; font-size:11.5px; margin-top:1px;
+          overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .apct, .amore { color:#b9b9be; font-variant-numeric:tabular-nums; flex:none;
+                  font-size:11.5px; }
+  .abarline { height:4px; border-radius:2px; background:#48484c; margin-top:8px;
+              overflow:hidden; }
+  .abarline i { display:block; height:100%; background:#7c85fc; border-radius:2px;
+                transition:width .6s linear; }
+  body.working .qbtn.bell { bottom:96px; }
   /* The bell sits above Queue rather than beside it — on a phone two pills
      side by side reach the middle of the screen and cover the poster. */
   .qbtn.bell { bottom:64px; }
@@ -518,6 +540,7 @@
 <dialog id="lightbox"><img id="lbimg" alt=""></dialog>
 
 <button class="qbtn" id="qbtn">Queue</button>
+<button class="abar" id="abar" hidden></button>
 <button class="qbtn bell" id="bbtn" hidden><svg class="ic ic-bell" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2.8a5.7 5.7 0 0 0-5.7 5.7v3.9l-1.6 3.1c-.4.8.1 1.7 1 1.7h12.6c.9 0 1.4-.9 1-1.7l-1.6-3.1V8.5A5.7 5.7 0 0 0 12 2.8z"/><path d="M9.7 18.7a2.4 2.4 0 0 0 4.6 0z"/></svg> <span id="bcount"></span></button>
 
 <dialog id="queue">
@@ -1500,6 +1523,37 @@ async function runStep(step, label) {
 let queueState = { jobs: [], gathered: 0, steps: {} };
 let pollTimer = null;
 
+// The activity toast. One line names the work, one line says where it is,
+// and the bar says how far — refreshed by the same poll that feeds the queue,
+// visible for as long as anything runs. The running rip leads; a step
+// (organize, scan, metadata) leads when no rip is; a queued job waits its
+// turn but still shows, because queued-and-silent reads as lost.
+function renderActivity() {
+  const bar = el('abar');
+  const jobs = queueState.jobs || [];
+  const steps = Object.entries(queueState.steps || {});
+  const j = jobs.find(x => x.running);
+  const s = steps[0];
+  let name = '', msg = '', prog = null;
+  if (j) { name = j.name; msg = j.message || ''; prog = j.progress || 0; }
+  else if (s) { name = s[0].split('/').pop(); msg = s[1].step || ''; prog = s[1].progress ?? null; }
+  else if (jobs.length) { name = jobs[0].name; msg = 'Waiting in the queue'; }
+  const extra = jobs.length + steps.length - (name ? 1 : 0);
+  document.body.classList.toggle('working', !!name);
+  // One control at a time: while the toast is up it IS the queue button.
+  el('qbtn').hidden = !!name;
+  bar.hidden = !name;
+  if (!name) return;
+  bar.innerHTML = '<span class="arow"><span class="aname">' + esc(name) + '</span>'
+    + (extra > 0 ? '<span class="amore">+' + extra + ' more</span>' : '')
+    + (prog != null ? '<span class="apct">' + Math.round(prog * 100) + '%</span>' : '')
+    + '</span>'
+    + (msg ? '<span class="amsg">' + esc(msg) + '</span>' : '')
+    + (prog != null
+       ? '<div class="abarline"><i style="width:' + Math.round(prog * 100) + '%"></i></div>'
+       : '');
+}
+
 async function pollQueue() {
   try {
     const r = await fetch(api('/queue'));
@@ -1513,6 +1567,7 @@ async function pollQueue() {
   qbtn.textContent = busy
     ? 'Queue · ' + (queueState.jobs.length || Object.keys(queueState.steps || {}).length)
     : 'Queue';
+  renderActivity();
   if (el('queue').open) renderQueue();
   // Poll faster while something is happening; idle polling every 15s is
   // enough to notice work someone started at the Mac.
@@ -1591,6 +1646,7 @@ function renderQueue() {
 }
 
 el('qbtn').onclick = () => { renderQueue(); el('queue').showModal(); };
+el('abar').onclick = () => { renderQueue(); el('queue').showModal(); };
 el('qclose').onclick = () => el('queue').close();
 
 // ---- The bell: what is still true, library-wide ----

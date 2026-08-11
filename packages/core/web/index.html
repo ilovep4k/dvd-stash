@@ -1530,14 +1530,16 @@ let pollTimer = null;
 // turn but still shows, because queued-and-silent reads as lost.
 function renderActivity() {
   const bar = el('abar');
-  const jobs = queueState.jobs || [];
+  // Live work only: a cancelled or failed job stays in the queue sheet until
+  // cleared, and counting it here kept the toast up saying "Waiting" about
+  // work that was already over.
+  const jobs = (queueState.jobs || []).filter(x => x.running);
   const steps = Object.entries(queueState.steps || {});
-  const j = jobs.find(x => x.running);
+  const j = jobs[0];
   const s = steps[0];
   let name = '', msg = '', prog = null;
   if (j) { name = j.name; msg = j.message || ''; prog = j.progress || 0; }
   else if (s) { name = s[0].split('/').pop(); msg = s[1].step || ''; prog = s[1].progress ?? null; }
-  else if (jobs.length) { name = jobs[0].name; msg = 'Waiting in the queue'; }
   const extra = jobs.length + steps.length - (name ? 1 : 0);
   document.body.classList.toggle('working', !!name);
   // One control at a time: while the toast is up it IS the queue button.

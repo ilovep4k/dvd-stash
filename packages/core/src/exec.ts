@@ -9,14 +9,21 @@ import path from 'node:path';
 export interface RunResult { code: number; stdout: string; stderr: string }
 
 export type Runner = (bin: string, args: string[],
-                      onLine?: (line: string) => void) => Promise<RunResult>;
+                      onLine?: (line: string) => void,
+                      signal?: AbortSignal) => Promise<RunResult>;
 
 // Line-buffered on BOTH pipes: HandBrake logs progress to stdout but errors to
 // stderr, makemkvcon robot output is stdout — callers just watch lines.
 // Progress lines are \r-terminated as often as \n (both tools redraw in place).
-export const spawnRunner: Runner = (bin, args, onLine) =>
+//
+// `signal` is how cancel actually cancels: spawn() SIGTERMs the child on
+// abort and rejects, and a signal that is ALREADY aborted refuses to spawn —
+// so a cancelled pipeline's next stage dies before it starts. Without it the
+// queue's cancel was a label: the job read "cancelled" while makemkvcon kept
+// reading the disc to the end.
+export const spawnRunner: Runner = (bin, args, onLine, signal) =>
   new Promise((resolve, reject) => {
-    const child = spawn(bin, args);
+    const child = spawn(bin, args, { signal });
     let stdout = '';
     let stderr = '';
     let buf = '';

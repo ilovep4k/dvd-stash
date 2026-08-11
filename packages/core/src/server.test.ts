@@ -244,6 +244,68 @@ test('an unknown step refuses loudly', async () => {
   assert.equal(res.status, 501);
 });
 
+test('POST /job-cancel kills the running work, and the queue says cancelled', async () => {
+  // A runner that behaves like a long rip: it holds until its abort signal
+  // fires. If cancel never reaches the signal, this test times out — which is
+  // exactly the bug it pins (the job read "cancelled" while the child ran on).
+  let sawAbort = false;
+  const core = new Core({
+    roots: [root],
+    runner: (_bin, _args, _onLine, signal) => new Promise((_resolve, reject) => {
+      if (signal?.aborted) { sawAbort = true; return reject(new Error('aborted')); }
+      signal?.addEventListener('abort', () => { sawAbort = true; reject(new Error('aborted')); });
+    }),
+  });
+  await core.reload();
+  const server = core.serve();
+  await new Promise<void>(resolve => server.listen(0, () => resolve()));
+  const addr = server.address();
+  const b = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+  try {
+    const res = await fetch(`${b}/step`, {
+      method: 'POST', body: JSON.stringify({ key: 'River Road 1', step: 'scan' }),
+    });
+    assert.equal(res.status, 200);
+    // The job is up and running behind the queue.
+    let job: any = null;
+    for (let i = 0; i < 50 && !job; i += 1) {
+      await new Promise(r => setTimeout(r, 20));
+      const q = await (await fetch(`${b}/queue`)).json() as any;
+      job = q.jobs.find((j: any) => j.running);
+    }
+    assert.ok(job, 'the step must appear as a running job');
+
+    const cancel = await fetch(`${b}/job-cancel`, {
+      method: 'POST', body: JSON.stringify({ id: job.id }),
+    });
+    assert.equal(cancel.status, 200);
+
+    // The child was actually told to die…
+    for (let i = 0; i < 50 && !sawAbort; i += 1) await new Promise(r => setTimeout(r, 20));
+    assert.equal(sawAbort, true, 'cancel must abort the running child');
+    // …and the queue reports the truth, not the exit code the kill caused.
+    let done: any = null;
+    for (let i = 0; i < 50 && !done; i += 1) {
+      await new Promise(r => setTimeout(r, 20));
+      const q = await (await fetch(`${b}/queue`)).json() as any;
+      done = q.jobs.find((j: any) => j.id === job.id && !j.running);
+    }
+    assert.ok(done, 'the job must stop running');
+    assert.equal(done.message, 'cancelled');
+    assert.equal(done.failed, true);
+
+    // Cancelling nothing in particular fails gracefully, not loudly.
+    const ghost = await fetch(`${b}/job-cancel`, {
+      method: 'POST', body: JSON.stringify({ id: '999' }),
+    });
+    assert.equal(ghost.status, 200);
+    const bad = await fetch(`${b}/job-cancel`, { method: 'POST', body: JSON.stringify({}) });
+    assert.equal(bad.status, 400);
+  } finally {
+    server.close();
+  }
+});
+
 test('metadata search + import run through a plugin end to end', async () => {
   // A synthetic plugin folder + a fake fetcher serving both pages.
   const scrapers = await fs.mkdtemp(path.join(os.tmpdir(), 'stash-scrapers-'));

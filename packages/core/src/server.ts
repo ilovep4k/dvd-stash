@@ -610,9 +610,14 @@ export class Core {
   private queueStep(found: { scanned: ScannedProject; payload: ProjectPayload },
                     step: string, action: (ctx: StepContext) => Promise<string>): string {
     const job = this.queue.start(`${step}: ${found.payload.title}`);
+    // Every child process this job spawns carries the job's abort signal —
+    // ONE wrap here and cancel reaches makemkvcon/ffmpeg/HandBrakeCLI in
+    // every step, instead of each call site remembering to thread it.
+    const base = this.options.runner ?? spawnRunner;
+    const signal = this.queue.signal(job.id);
     const ctx: StepContext = {
       project: found.scanned,
-      run: this.options.runner ?? spawnRunner,
+      run: (bin, args, onLine) => base(bin, args, onLine, signal),
       presetJSON: this.options.presetJSON ?? '',
       progress: (fraction, message) => this.queue.update(job.id, fraction, message),
       log: message => this.log('info', message),
@@ -622,8 +627,12 @@ export class Core {
       this.log('info', `${found.payload.title}: ${step} — ${result}`);
       await this.reload();
     }).catch(error => {
+      // finish() reports a cancelled job as "cancelled" whatever error the
+      // killed child surfaced; only the log keeps the raw reason.
       this.queue.finish(job.id, true, String(error?.message ?? error));
-      this.log('error', `${found.payload.title}: ${step} failed — ${error}`);
+      this.log(this.queue.isCancelled(job.id) ? 'info' : 'error',
+               `${found.payload.title}: ${step} `
+               + (this.queue.isCancelled(job.id) ? 'cancelled' : `failed — ${error}`));
     });
     return job.id;
   }

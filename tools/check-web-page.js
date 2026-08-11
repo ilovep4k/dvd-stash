@@ -254,6 +254,13 @@ queueState = { jobs: [], gathered: 0, steps: {} };
 renderActivity();
 report.activityIdle = !el('abar').hidden;
 report.activityQbtnBack = el('qbtn').hidden;
+// A cancelled job lingers in the queue sheet until cleared — the toast must
+// not stay up calling finished work "waiting".
+queueState = { jobs: [{ id: 1, name: 'Rip X', running: false, failed: true,
+                        message: 'cancelled', progress: 0 }],
+               gathered: 0, steps: {} };
+renderActivity();
+report.activityCancelled = !el('abar').hidden;
 `;
 try {
   vm.createContext(sandbox);
@@ -422,6 +429,8 @@ check(r.activityStep.includes('River Road 3') && r.activityStep.includes('Scanni
       'activity toast: a step without a rip still shows, with its progress');
 check(r.activityIdle === false && r.activityQbtnBack === false,
       'activity toast: idle hides it and hands back the Queue pill');
+check(r.activityCancelled === false,
+      'activity toast: a cancelled job is over, not "waiting"');
 
 check(r.favourites.includes('class="sfav"'), 'favourites: a hearted scene shows its star');
 check(r.favourites.includes('via A Performer') &&

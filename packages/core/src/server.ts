@@ -12,12 +12,13 @@ import { composeProject, readPreferred, isImagesFolder, ProjectPayload } from '.
 import { JobQueue } from './jobs.js';
 import { Runner, spawnRunner } from './exec.js';
 import { stepScan, stepEncode, stepRipTitle, StepContext, safeName, probeCadence,
-         normalizeScanRecord } from './steps.js';
+         normalizeScanRecord, choiceGroups } from './steps.js';
 import { resolveVideoTS, planThumbs, generateThumbs, thumbPath } from './thumbs.js';
 import { ScraperDefinition, decodeDefinition, creditsDefinition, definitionFor,
          searchURL, searchIsReady, parseSearch, parseMovie, effectiveSlug } from './scraper.js';
 import { sourceRecord, renderSourceSection, upsertSourceSection,
          renderFreshMetadata, definitionOrder, canonicalURL } from './metadata-import.js';
+import { detectScenes, blackThreshold, DetectChapter } from './scenes-detect.js';
 
 /** The eleven kinds, value + label — they TRAVEL in the /titles payload so
  *  adding one here adds it to every client. */
@@ -191,7 +192,7 @@ export class Core {
     // so a drive-by page could start an organize.
     const control = ['/step', '/title-kind', '/queue-clear', '/job-cancel',
                      '/metadata-search', '/metadata-import', '/rip-masters',
-                     '/scene-favorite'];
+                     '/scene-favorite', '/boundary', '/auto-scenes', '/rip-scenes'];
     if (control.includes(url.pathname)) {
       if (req.method !== 'POST') return json(405, { error: 'POST only' });
       if (this.options.remoteControl === false) return json(403, { error: 'remote control is off' });
@@ -211,6 +212,44 @@ export class Core {
         case '/queue-clear':
           this.queue.clearFinished();
           return json(200, { ok: true });
+        case '/boundary': {
+          // Toggle one chapter as a scene start; groups are DERIVED from the
+          // start set, and each start keeps its performers across a rebuild.
+          const found = this.project(typeof body.key === 'string' ? body.key : null);
+          if (!found) return json(404, { ok: false, error: 'unknown project' });
+          const chapter = Number(body.chapter);
+          if (!Number.isInteger(chapter) || chapter < 1) {
+            return json(400, { ok: false, error: 'chapter required' });
+          }
+          const choices = await this.readChoicesFile(found.scanned) ?? {};
+          // Seed from BOTH dialects — toggling one chapter on a Mac-marked
+          // disc must keep the Mac's other marks, not wipe them.
+          const disc0 = found.scanned.discs[0];
+          const rec = disc0 ? await this.scanRecord(found.scanned, disc0.name) : null;
+          const mainT = (rec?.titles ?? []).find((t: any) => t.index === rec.mainTitle)
+            ?? rec?.titles?.[0];
+          const starts = new Set<number>(
+            choiceGroups(choices, mainT?.index ?? 0, mainT?.chapters ?? 0).map(g => g.from));
+          if (starts.has(chapter)) starts.delete(chapter); else starts.add(chapter);
+          await this.writeGroups(found.scanned, [...starts], choices);
+          return json(200, { ok: true });
+        }
+        case '/auto-scenes': {
+          const found = this.project(typeof body.key === 'string' ? body.key : null);
+          if (!found) return json(404, { ok: false, error: 'unknown project' });
+          const result = await this.autoScenes(found.scanned);
+          if ('error' in result) return json(200, { ok: false, error: result.error });
+          return json(200, { ok: true, starts: result.starts,
+                             ignoreFrom: result.ignoreFrom });
+        }
+        case '/rip-scenes': {
+          // The picker's Rip: same job as step rip-title — the groups it
+          // reads are the ones /boundary and /auto-scenes just saved.
+          const found = this.project(typeof body.key === 'string' ? body.key : null);
+          if (!found) return json(404, { ok: false, error: 'unknown project' });
+          return json(200, { ok: true,
+            job: this.queueStep(found, 'rip-title', stepRipTitle) });
+        }
         case '/scene-favorite': {
           // The heart lands in the project's own scenes.json — the same file
           // the Mac writes, keyed by the scene's basename-without-extension,
@@ -268,25 +307,7 @@ export class Core {
             return json(501, { ok: false,
               error: `step "${step}" is not in this build yet` });
           }
-          const job = this.queue.start(`${step}: ${found.payload.title}`);
-          const ctx: StepContext = {
-            project: found.scanned,
-            run: this.options.runner ?? spawnRunner,
-            presetJSON: this.options.presetJSON ?? '',
-            progress: (fraction, message) => this.queue.update(job.id, fraction, message),
-            log: message => this.log('info', message),
-          };
-          // The request returns immediately; the queue reports progress —
-          // the same shape the Mac app gives the phone.
-          action(ctx).then(async result => {
-            this.queue.finish(job.id, false, result);
-            this.log('info', `${found.payload.title}: ${step} — ${result}`);
-            await this.reload();
-          }).catch(error => {
-            this.queue.finish(job.id, true, String(error?.message ?? error));
-            this.log('error', `${found.payload.title}: ${step} failed — ${error}`);
-          });
-          return json(200, { ok: true, job: job.id });
+          return json(200, { ok: true, job: this.queueStep(found, step, action) });
         }
         case '/metadata-search': {
           // The CORE searches — the client only picks. Zero plugins is a
@@ -583,6 +604,101 @@ export class Core {
   /** The ripper's data: titles from the scan record, chapter rows with
    *  hasThumb answered by the CACHE (existence = paid for), groups from
    *  rip-choices. */
+  /** Start a queue job for one of the core's own steps. The request returns
+   *  immediately; the queue reports progress — the same shape the Mac app
+   *  gives the phone. */
+  private queueStep(found: { scanned: ScannedProject; payload: ProjectPayload },
+                    step: string, action: (ctx: StepContext) => Promise<string>): string {
+    const job = this.queue.start(`${step}: ${found.payload.title}`);
+    const ctx: StepContext = {
+      project: found.scanned,
+      run: this.options.runner ?? spawnRunner,
+      presetJSON: this.options.presetJSON ?? '',
+      progress: (fraction, message) => this.queue.update(job.id, fraction, message),
+      log: message => this.log('info', message),
+    };
+    action(ctx).then(async result => {
+      this.queue.finish(job.id, false, result);
+      this.log('info', `${found.payload.title}: ${step} — ${result}`);
+      await this.reload();
+    }).catch(error => {
+      this.queue.finish(job.id, true, String(error?.message ?? error));
+      this.log('error', `${found.payload.title}: ${step} failed — ${error}`);
+    });
+    return job.id;
+  }
+
+  /** Groups derived from a start set: each start owns the chapters up to the
+   *  next start. Performers survive a rebuild by their start chapter. */
+  private async writeGroups(project: ScannedProject, starts: number[], choices: any) {
+    const disc = project.discs[0];
+    const record = disc ? await this.scanRecord(project, disc.name) : null;
+    const main = (record?.titles ?? []).find((t: any) => t.index === record.mainTitle)
+      ?? record?.titles?.[0];
+    const count = main?.chapters ?? 0;
+    const durations: number[] = main?.chapterDurations ?? [];
+    const kept: Record<number, string[]> = {};
+    for (const g of choices.groups ?? []) {
+      if (Array.isArray(g.performers)) kept[g.from] = g.performers;
+    }
+    const ordered = [...starts].filter(s => s >= 1 && s <= count).sort((a, b) => a - b);
+    choices.groups = ordered.map((from, i) => {
+      const to = (ordered[i + 1] ?? count + 1) - 1;
+      const duration = durations.length
+        ? durations.slice(from - 1, to).reduce((n, d) => n + d, 0)
+        : count ? Math.round((main?.duration ?? 0) / count) * (to - from + 1) : 0;
+      return { label: `Scene ${i + 1}`, from, to, duration,
+               performers: kept[from] ?? [] };
+    });
+    await fs.writeFile(path.join(project.path, 'rip-choices.json'),
+                       JSON.stringify(choices, null, 2));
+  }
+
+  /** The fade-in model against this disc's own chapters: durations from the
+   *  scan record, black-start flags measured off the cached chapter frames
+   *  (ffmpeg signalstats YAVG; the disc's own frames say where "black" is).
+   *  No frames yet → the chapter-name suggestions stand in. */
+  private async autoScenes(project: ScannedProject):
+      Promise<{ starts: number[]; ignoreFrom: number | null } | { error: string }> {
+    const disc = project.discs[0];
+    const record = disc ? await this.scanRecord(project, disc.name) : null;
+    if (!disc || !record) return { error: 'scan the disc first' };
+    const main = (record.titles ?? []).find((t: any) => t.index === record.mainTitle)
+      ?? record.titles[0];
+    const count = main?.chapters ?? 0;
+    if (!count) return { error: 'the scan record lists no chapters' };
+    const durations: number[] = main.chapterDurations ?? [];
+    const run = this.options.runner ?? spawnRunner;
+
+    // First-frame brightness per chapter, from the cached thumbs.
+    const yavg = new Map<number, number>();
+    if (this.options.dataDir) {
+      for (let i = 1; i <= count; i += 1) {
+        const file = thumbPath(this.options.dataDir, disc.name, main.index, i);
+        if (!await fs.stat(file).then(s => s.size > 0).catch(() => false)) continue;
+        const lines: string[] = [];
+        await run('ffmpeg', ['-hide_banner', '-i', file,
+                             '-vf', 'signalstats,metadata=print', '-f', 'null', '-'],
+                  line => lines.push(line));
+        const m = /YAVG=([\d.]+)/.exec(lines.join('\n'));
+        if (m) yavg.set(i, Number(m[1]));
+      }
+    }
+    const threshold = blackThreshold([...yavg.values()]);
+    const chapters: DetectChapter[] = Array.from({ length: count }, (_, i) => ({
+      index: i + 1,
+      duration: durations[i] ?? (count ? (main.duration ?? 0) / count : 0),
+      name: main.chapterNames?.[i] ?? '',
+      ...(yavg.has(i + 1) ? { blackStart: (yavg.get(i + 1) ?? 99) <= threshold } : {}),
+    }));
+    const result = detectScenes(chapters);
+    const choices = await this.readChoicesFile(project) ?? {};
+    await this.writeGroups(project, result.starts, choices);
+    this.log('info', `${project.folder}: auto-detect marked ${result.starts.length} `
+      + `scene start(s) (${yavg.size}/${count} frames measured)`);
+    return result;
+  }
+
   private async chaptersFor(project: ScannedProject) {
     const disc = project.discs[0];
     const record = disc ? await this.scanRecord(project, disc.name) : null;
@@ -593,10 +709,13 @@ export class Core {
     const main = (record.titles ?? []).find((t: any) => t.index === record.mainTitle)
       ?? record.titles?.[0];
     const choices = await this.readChoicesFile(project);
-    const starts = new Set<number>((choices?.groups ?? []).map((g: any) => g.from));
+    const count = main?.chapters ?? 0;
+    // choiceGroups reads BOTH dialects — this core's groups and the Mac
+    // ripper's t<N> boundaries — so a hand-marked disc shows its marks.
+    const groups = choiceGroups(choices, main?.index ?? 0, count);
+    const starts = new Set<number>(groups.map(g => g.from));
     const chapters = [];
     let thumbs = 0;
-    const count = main?.chapters ?? 0;
     for (let i = 1; i <= count; i += 1) {
       const hasThumb = this.options.dataDir
         ? await fs.stat(thumbPath(this.options.dataDir, disc.name, main.index, i))
@@ -605,7 +724,10 @@ export class Core {
       if (hasThumb) thumbs += 1;
       chapters.push({
         index: i,
-        duration: count ? Math.round((main.duration ?? 0) / count) : 0,
+        // The record's own per-chapter seconds when it has them (Mac
+        // dialect); the even split only stands in for a record without.
+        duration: main.chapterDurations?.[i - 1]
+          ?? (count ? Math.round((main.duration ?? 0) / count) : 0),
         start: starts.has(i),
         ignored: false,
         hasThumb,
@@ -620,11 +742,12 @@ export class Core {
         index: t.index, duration: t.duration, chapters: t.chapters,
       })),
       chapters,
-      groups: (choices?.groups ?? []).map((g: any, i: number) => ({
-        label: g.label ?? `Scene ${i + 1}`, from: g.from ?? 1, to: g.to ?? count,
-        duration: g.duration ?? 0,
-        performer: Array.isArray(g.performers) ? g.performers.join(' & ')
-          : (g.performer ?? ''),
+      groups: groups.map(g => ({
+        label: g.label, from: g.from, to: g.to,
+        duration: main?.chapterDurations?.length
+          ? main.chapterDurations.slice(g.from - 1, g.to).reduce((n: number, d: number) => n + d, 0)
+          : 0,
+        performer: g.performers.join(' & '),
       })),
     };
   }
@@ -667,15 +790,24 @@ export class Core {
     try {
       const raw = await fs.readFile(path.join(project.path, 'rip-choices.json'), 'utf8');
       const choices = JSON.parse(raw);
+      const disc = project.discs[0];
+      const record = disc ? await this.scanRecord(project, disc.name) : null;
+      const main = (record?.titles ?? []).find((t: any) => t.index === record.mainTitle)
+        ?? record?.titles?.[0];
+      // Both dialects again — a disc the Mac's ripper marked has a plan.
+      const groups = choiceGroups(choices, main?.index ?? 0, main?.chapters ?? 0);
       return {
-        title: choices.title ?? 0,
+        title: main?.index ?? choices.title ?? 0,
         ignored: choices.ignored ?? [],
-        scenes: (choices.groups ?? []).map((g: any, i: number) => ({
-          label: g.label ?? `Scene ${i + 1}`,
-          from: g.from ?? 0, to: g.to ?? 0,
-          duration: g.duration ?? 0,
-          performer: Array.isArray(g.performers) ? g.performers.join(' & ') : (g.performer ?? ''),
-          poster: g.from ?? 0, hasThumb: false,
+        scenes: groups.map(g => ({
+          label: g.label,
+          from: g.from, to: g.to,
+          duration: main?.chapterDurations?.length
+            ? main.chapterDurations.slice(g.from - 1, g.to)
+                .reduce((n: number, d: number) => n + d, 0)
+            : 0,
+          performer: g.performers.join(' & '),
+          poster: g.from, hasThumb: false,
         })),
       };
     } catch {

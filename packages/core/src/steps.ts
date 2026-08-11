@@ -68,7 +68,8 @@ export function safeName(name: string): string {
  *  its own shape guess is how "11 titles, 0[object Object]" shipped. */
 export function normalizeScanRecord(raw: any): {
   disc: string; mainTitle: number;
-  titles: (ScanTitle & { role?: string; roleReason?: string; kind?: string })[];
+  titles: (ScanTitle & { role?: string; roleReason?: string; kind?: string;
+                         chapterDurations?: number[] })[];
 } | null {
   const rawTitles = Array.isArray(raw?.titles) ? raw.titles : null;
   if (!rawTitles || !rawTitles.length) return null;
@@ -79,6 +80,11 @@ export function normalizeScanRecord(raw: any): {
     chapterNames: Array.isArray(t.chapters)
       ? t.chapters.map((c: any) => String(c?.name ?? ''))
       : (t.chapterNames ?? []),
+    // Real per-chapter seconds when the record has them (Mac dialect) —
+    // the fade-in model's >=60 s rule needs them, an even split lies.
+    chapterDurations: Array.isArray(t.chapters)
+      ? t.chapters.map((c: any) => Number(c?.duration ?? 0))
+      : (t.chapterDurations ?? []),
     ...(t.role ? { role: t.role } : {}),
     ...(t.reason ?? t.roleReason ? { roleReason: t.reason ?? t.roleReason } : {}),
     ...(t.kind ? { kind: t.kind } : {}),
@@ -155,6 +161,34 @@ async function mastersOwingMP4(projectPath: string): Promise<string[]> {
   return owed;
 }
 
+/** rip-choices.json has two dialects, like the scan records: this core
+ *  writes {groups:[{label,from,to,performers}]}, the Mac's ripper writes
+ *  {"t<N>": {boundaries:[...], ignoreFrom, performers}}. Both read back as
+ *  groups — a hand-marked disc must not show "Rip 0 scenes" — and the Mac's
+ *  keys are never clobbered on write. */
+export function choiceGroups(raw: any, mainTitle: number, chapterCount: number):
+    { label: string; from: number; to: number; performers: string[] }[] {
+  if (Array.isArray(raw?.groups) && raw.groups.length) {
+    return raw.groups.map((g: any, i: number) => ({
+      label: g.label ?? `Scene ${i + 1}`,
+      from: g.from ?? 1, to: g.to ?? chapterCount,
+      performers: Array.isArray(g.performers) ? g.performers
+        : g.performer ? [g.performer] : [],
+    }));
+  }
+  const t = raw?.[`t${mainTitle}`];
+  const bounds: number[] = Array.isArray(t?.boundaries)
+    ? [...t.boundaries].sort((a: number, b: number) => a - b) : [];
+  if (!bounds.length) return [];
+  const stop = typeof t.ignoreFrom === 'number' ? t.ignoreFrom - 1 : chapterCount;
+  return bounds.map((from: number, i: number) => ({
+    label: `Scene ${i + 1}`,
+    from,
+    to: Math.min((bounds[i + 1] ?? stop + 1) - 1, stop),
+    performers: [t.performers?.[String(from)]].filter(Boolean) as string[],
+  }));
+}
+
 /** Rip the main title: groups from rip-choices.json when the ripper has
  *  marked scene starts, else the whole title as one group. One disc pass
  *  either way. */
@@ -169,13 +203,8 @@ export async function stepRipTitle(ctx: StepContext): Promise<string> {
   if (!main) return 'the scan record lists no titles';
 
   const choices = await readChoices(ctx.project);
-  const groups: RipGroup[] = (choices?.groups?.length)
-    ? choices.groups.map((g: any, i: number) => ({
-        label: g.label ?? `Scene ${i + 1}`,
-        from: g.from ?? 1, to: g.to ?? main.chapters,
-        performers: Array.isArray(g.performers) ? g.performers
-          : g.performer ? [g.performer] : [],
-      }))
+  const marked = choiceGroups(choices, main.index, main.chapters);
+  const groups: RipGroup[] = marked.length ? marked
     : [{ label: 'Full Title', from: 1, to: main.chapters, performers: [] }];
 
   const files = await chapterRip({

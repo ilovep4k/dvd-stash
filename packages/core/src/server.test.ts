@@ -66,11 +66,17 @@ before(async () => {
           chapters: [{ index: 1, name: 'Chapter 1', duration: 16, start: 0 },
                      { index: 2, name: 'Chapter 2', duration: 25, start: 16 }] },
         { index: 2, duration: 5400, role: 'feature', reason: 'longest',
-          chapters: [{ index: 1, name: 'Sc_01', duration: 5400, start: 0 }] },
+          chapters: Array.from({ length: 14 }, (_, i) =>
+            ({ index: i + 1, name: `Chapter ${i + 1}`, duration: 385, start: i * 385 })) },
       ],
     }, null, 2));
   // Library-support folders at the root are never projects.
   await fs.mkdir(path.join(root, '_scans'), { recursive: true });
+  // The Mac ripper's own choices dialect: t<N> boundaries, not groups.
+  await fs.writeFile(path.join(member, 'rip-choices.json'), JSON.stringify({
+    t2: { boundaries: [1, 5, 9], ignoreFrom: 12, performers: {},
+          performerLists: {}, chapterCategories: {} },
+  }));
 
   const core = new Core({ roots: [root] });
   await core.reload();
@@ -110,8 +116,24 @@ test('a Mac-written scan record reads back: titles, chapters, main, kind', async
   // And the /library summary is a sentence, not an [object Object] spill.
   const library = await (await fetch(`${base}/library`)).json() as any;
   const nine = library.projects.find((p: any) => p.key === 'River Road 9 - Ann Example');
-  assert.equal(nine.discSummary, '2 titles, 3 chapters');
+  assert.equal(nine.discSummary, '2 titles, 16 chapters');
   assert.equal(nine.collection, '! RIVER COLLECTION');
+});
+
+test('the Mac ripper\'s choices dialect reads back as groups', async () => {
+  const key = encodeURIComponent('River Road 9 - Ann Example');
+  const chapters = await (await fetch(`${base}/chapters?key=${key}`)).json() as any;
+  // t2 boundaries [1,5,9], ignoreFrom 12 → three scenes, credits dropped.
+  assert.deepEqual(chapters.groups.map((g: any) => [g.from, g.to]),
+                   [[1, 4], [5, 8], [9, 11]], JSON.stringify(chapters.groups));
+  assert.equal(chapters.chapters[0].start, true);
+  assert.equal(chapters.chapters[4].start, true);
+  assert.equal(chapters.chapters[1].start, false);
+  // Real per-chapter seconds from the record, not an even split of a guess.
+  assert.equal(chapters.chapters[0].duration, 385);
+  const plan = await (await fetch(`${base}/plan?key=${key}`)).json() as any;
+  assert.equal(plan.scenes.length, 3);
+  assert.equal(plan.scenes[0].duration, 385 * 4);
 });
 
 test('a collection child serves its files — the folder is a lookup, not a join', async () => {

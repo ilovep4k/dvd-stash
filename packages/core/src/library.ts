@@ -32,8 +32,8 @@ export interface LibraryOptions {
 export interface ProjectPayload {
   key: string; title: string; folder: string; year: number | null;
   studio: string; collection: string;
-  cast: string[]; castPics: string[]; preferred: string[]; alsoStarring: string[];
-  performers: string[]; tags: string[];
+  cast: string[]; preferred: string[]; alsoStarring: string[];
+  performers: string[];
   sourceBadge: string; sourceTerm: string;
   fpsClass: string; fieldCadence: string; fieldCadenceDetail: string; scanClass: string;
   exported: boolean; awaitingExport: boolean; masters: number; organized: boolean;
@@ -42,7 +42,7 @@ export interface ProjectPayload {
   cover: string; artwork: string[];
   added: number; modified: number;
   scenes: ScenePayload[];
-  metadataIssue: string; noBreakdown: boolean;
+  noBreakdown: boolean;
 }
 
 export interface ScenePayload {
@@ -167,12 +167,10 @@ export async function composeProject(project: ScannedProject,
     studio: meta?.studio ?? '',
     collection: project.collection,
     cast: women,
-    castPics: [],
     preferred: options.preferred.filter(name =>
       women.some(w => w.toLowerCase() === name.toLowerCase())),
     alsoStarring: men,
     performers: women.slice(0, 1),
-    tags: [],
     sourceBadge: project.discs[0]?.kind === 'iso' ? 'ISO'
       : project.discs[0]?.kind === 'video_ts' ? 'VIDEO_TS'
       : project.discs[0]?.kind === 'loose_vts' ? 'VIDEO_TS' : '',
@@ -181,7 +179,11 @@ export async function composeProject(project: ScannedProject,
     fpsClass: scanFacts.fpsClass, fieldCadence: scanFacts.fieldCadence,
     fieldCadenceDetail: scanFacts.fieldCadenceDetail, scanClass: scanFacts.scanClass,
     exported: mp4s.length > 0,
-    awaitingExport: masters > mp4s.length,
+    // The backlog is DERIVED from disk, so "dismiss" can only mean "stop
+    // counting these" — .no-encode lives with the FOLDER, surviving a rescan
+    // and being seen from another machine. Nothing is deleted; masters stay.
+    awaitingExport: masters > mp4s.length
+      && (await statOrNull(path.join(project.path, '.no-encode'))) == null,
     masters,
     organized: (await statOrNull(path.join(project.path, 'Source'))) != null
       || (await statOrNull(path.join(project.path, 'Scenes'))) != null,
@@ -195,7 +197,6 @@ export async function composeProject(project: ScannedProject,
     artwork: art.artwork.map(a => `${project.folder}/${a}`),
     added: project.added, modified: project.modified,
     scenes,
-    metadataIssue: '',
     noBreakdown: (meta?.scenes ?? []).length === 0,
   };
 }

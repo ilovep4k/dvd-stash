@@ -251,13 +251,6 @@
   .boxbody { padding:12px 14px; }
   .kv { display:flex; gap:10px; font-size:13px; padding:3px 0; }
   .kv b { color:var(--dim); font-weight:500; min-width:92px; flex:none; }
-  .scene { display:flex; gap:10px; align-items:center; width:100%; text-align:left;
-           padding:9px 10px; margin-bottom:6px; background:var(--sunk);
-           border:1px solid var(--line); border-radius:8px; cursor:pointer; }
-  .scene:last-child { margin-bottom:0; }
-  .scene:hover { background:var(--hover); }
-  .play { width:26px; height:26px; flex:none; border-radius:50%; background:var(--chip);
-          display:grid; place-items:center; font-size:10px; }
   .snum { font-size:11px; color:var(--dim); min-width:22px; flex:none; }
   .muted { color:var(--dim); font-size:13px; }
   .disc { padding:8px 10px; margin-bottom:6px; background:var(--sunk);
@@ -699,7 +692,7 @@ function matches(p, term) {
     case 'no-scenes':                    return !p.scenes.length;
   }
   return [p.title, p.studio, p.collection, (p.performers || []).join(' '),
-          (p.tags || []).join(' '), (p.cast || []).join(' ')]
+          (p.cast || []).join(' ')]
     .join(' ').toLowerCase().includes(term);
 }
 
@@ -849,14 +842,11 @@ function pill(label, term, tone) {
 // faces attached to nothing.
 const FACE_LIMIT = 8;   // ProjectDetailView.castRowLimit — two rows of four
 
-function faces(names, pics, pref) {
+function faces(names, pref) {
   return '<div class="cast">' + names.map(n =>
     '<button class="face" data-cast="' + esc(n) + '" title="' + esc(n) + '">'
     + '<span class="wrap">'
-    + (pics.has(n)
-        ? '<img class="' + (blurToggle.checked ? 'blur' : '') + '" loading="lazy" alt=""'
-          + ' src="' + api('/headshot', n, 'name') + '">'
-        : '<span class="noface">' + ic('person') + '</span>')
+    + '<span class="noface">' + ic('person') + '</span>'
     + (pref.has(n.toLowerCase()) ? '<span class="heart">' + ic('heart') + '</span>' : '')
     + '</span>'
     + '<span class="cname">' + esc(n) + '</span></button>').join('') + '</div>';
@@ -865,19 +855,18 @@ function faces(names, pics, pref) {
 function starringBox(p) {
   const women = p.cast || [], men = p.alsoStarring || [];
   if (!women.length && !men.length) return '';
-  const pics = new Set(p.castPics || []);
   const pref = new Set((p.preferred || []).map(n => n.toLowerCase()));
-  let body = faces(women.slice(0, FACE_LIMIT), pics, pref);
+  let body = faces(women.slice(0, FACE_LIMIT), pref);
   if (women.length > FACE_LIMIT) {
     body += '<details class="more"><summary>+' + (women.length - FACE_LIMIT) + ' more</summary>'
-          + faces(women.slice(FACE_LIMIT), pics, pref) + '</details>';
+          + faces(women.slice(FACE_LIMIT), pref) + '</details>';
   }
   // The men come AFTER the women, because that is how these credits read —
   // not instead of them. Folded, because the name you are checking is usually
   // one of the women.
   if (men.length) {
     body += '<details class="more"><summary>Also Starring (' + men.length + ')</summary>'
-          + faces(men, pics, pref) + '</details>';
+          + faces(men, pref) + '</details>';
   }
   return '<div class="box inline"><div class="boxhead">Starring</div>'
        + '<div class="boxbody">' + body + '</div></div>';
@@ -909,16 +898,18 @@ function renderDetail() {
   const more = [
         '<button class="btn" data-step="tidy">Tidy</button>',
         '<button class="btn" data-step="scan">Scan Disc</button>',
-        '<button class="btn" data-step="scrape-all">Scrape All</button>',
         '<button class="btn" data-act="find">Find Metadata'
           + (p.noBreakdown ? ' ' + ic('warn') : '') + '</button>',
         '<button class="btn" data-step="scenes">Detect Scenes</button>',
-        '<button class="btn" data-step="rip-all">Rip All Titles</button>',
         '<button class="btn" data-step="rip-title">Rip Main Title</button>',
         '<button class="btn" data-act="ripper">Scene Ripper&hellip;</button>',
         p.masters ? '<button class="btn" data-step="encode">Encode ' + p.masters
                     + ' to MP4</button>' : '',
-        '<button class="btn" data-act="rename">Rename&hellip;</button>',
+        // Two renames, two different jobs: the folder (drives title, metadata,
+        // organize) and the IAFD scene-file rename (Scenes/ files from the
+        // breakdown — the Mac's "Rename from IAFD", no prompt needed).
+        '<button class="btn" data-step="rename">Rename from IAFD</button>',
+        '<button class="btn" data-act="rename">Rename Folder&hellip;</button>',
   ].filter(Boolean);
 
   let html = '<div id="mhead">'
@@ -963,7 +954,7 @@ function renderDetail() {
         + '<button class="btn primary" data-step="full">Organize</button></div>'
         // Left open when the metadata is the thing that needs doing — the
         // banner above says so, and the button that fixes it would be hidden.
-        + '<details class="more"' + (p.noBreakdown || p.metadataIssue ? ' open' : '') + '>'
+        + '<details class="more"' + (p.noBreakdown ? ' open' : '') + '>'
         + '<summary>Manage (' + more.length + ')</summary>'
         + '<div class="actions">' + more.join('') + '</div></details>'
         + '</div>';
@@ -987,15 +978,12 @@ function renderDetail() {
   // (Named pieces for the swiftc reason too: one expression this wide is what
   // makes it give up with "unable to type-check in reasonable time".)
 
-  // Two banners the Mac shows above everything: things the app worked out and
+  // The banner the Mac shows above everything: a thing the app worked out and
   // could NOT resolve on its own. A bare warning triangle on a button says
   // something is wrong; this says what, which is the difference between a
   // nag and an instruction.
   let banners = '';
-  if (p.metadataIssue) {
-    banners += '<div class="banner"><b>Metadata needs you</b>'
-             + '<div class="rsub">' + esc(p.metadataIssue) + '</div></div>';
-  } else if (p.noBreakdown) {
+  if (p.noBreakdown) {
     banners += '<div class="banner"><b>No scene breakdown</b>'
              + '<div class="rsub">Rip names come from it. Run Find Metadata.</div></div>';
   }
@@ -1042,7 +1030,7 @@ function renderDetail() {
   // Screens/, Pics/, Photos/ — whichever the Mac says holds pictures. Hidden
   // until loadImages finds one, for the same reason as the plan: most projects
   // have none, and an empty box is a section that reads as broken.
-  const imagesBox = '<div class="box" id="imgbox" hidden><div class="boxhead" id="imghead">Images</div>'
+  const imagesBox = '<div class="box" id="imgbox" hidden><div class="boxhead">Images</div>'
         + '<div class="boxbody" id="imgbody"></div></div>';
 
   let breakdownBox = '';
@@ -1105,8 +1093,8 @@ function renderDetail() {
   });
   wireDeck(art);
   const LABEL = { full: 'Organize', tidy: 'Tidy', scan: 'Scan Disc', scenes: 'Detect Scenes',
-                  'rip-all': 'Rip All Titles', 'rip-title': 'Rip Main Title', encode: 'Encode',
-                  'scrape-all': 'Scrape All' };
+                  'rip-title': 'Rip Main Title', encode: 'Encode',
+                  rename: 'Rename from IAFD' };
   d.querySelectorAll('[data-step]').forEach(b => {
     b.onclick = () => runStep(b.dataset.step, LABEL[b.dataset.step] || b.dataset.step);
   });
@@ -1118,7 +1106,18 @@ function renderDetail() {
     b.onclick = async () => {
       const name = prompt('Rename folder. This drives title, metadata and organize:', p.title);
       if (!name || name === p.title) return;
-      try { await post('/step', { key: p.key, step: 'rename', name }); toast('Renamed'); await reload(); }
+      try {
+        await post('/step', { key: p.key, step: 'rename-folder', name });
+        toast('Renamed');
+        // The response message names the new key, but fishing a key out of a
+        // prose message is fragile — the sturdier read is the library itself:
+        // reload, then select the project whose FOLDER is what was typed.
+        // Not title: title strips a trailing "(year)", so renaming to
+        // "Harbour Lights (1999)" would miss on title and dump to the list.
+        await reload();
+        const hit = projects.find(x => x.folder === name);
+        if (hit) select(hit);
+      }
       catch (e) { toast('Rename failed: ' + e.message, 5000); }
     };
   });
@@ -1226,8 +1225,8 @@ async function loadTitles(p) {
     if (current && current.key !== p.key) return;   // user moved on while we waited
     if (d.scanning) { box.innerHTML = '<span class="muted">Scanning the disc…</span>'; return; }
     if (!d.discs.length) { box.innerHTML = '<span class="muted">No disc in this folder.</span>'; return; }
-    box.innerHTML = d.discs.map((disc, i) => {
-      const head = '<div class="disc' + (disc.active ? ' on' : '') + '" data-disc="' + i + '">'
+    box.innerHTML = d.discs.map(disc => {
+      const head = '<div class="disc' + (disc.active ? ' on' : '') + '">'
         + '<b>' + esc(disc.name) + '</b> <span class="rsub">' + esc(disc.badge)
         + (disc.scanned ? ' · ' + disc.titles.length + ' title' + (disc.titles.length === 1 ? '' : 's')
                         : ' · not scanned') + '</span></div>';
@@ -1520,27 +1519,23 @@ async function runStep(step, label) {
 }
 
 // ---- Queue: what the Mac is doing, and stopping it ----
-let queueState = { jobs: [], gathered: 0, steps: {} };
+let queueState = { jobs: [] };
 let pollTimer = null;
 
 // The activity toast. One line names the work, one line says where it is,
 // and the bar says how far — refreshed by the same poll that feeds the queue,
-// visible for as long as anything runs. The running rip leads; a step
-// (organize, scan, metadata) leads when no rip is; a queued job waits its
-// turn but still shows, because queued-and-silent reads as lost.
+// visible for as long as anything runs. The running job leads; a queued job
+// waits its turn but still shows, because queued-and-silent reads as lost.
 function renderActivity() {
   const bar = el('abar');
   // Live work only: a cancelled or failed job stays in the queue sheet until
   // cleared, and counting it here kept the toast up saying "Waiting" about
   // work that was already over.
   const jobs = (queueState.jobs || []).filter(x => x.running);
-  const steps = Object.entries(queueState.steps || {});
   const j = jobs[0];
-  const s = steps[0];
   let name = '', msg = '', prog = null;
   if (j) { name = j.name; msg = j.message || ''; prog = j.progress || 0; }
-  else if (s) { name = s[0].split('/').pop(); msg = s[1].step || ''; prog = s[1].progress ?? null; }
-  const extra = jobs.length + steps.length - (name ? 1 : 0);
+  const extra = jobs.length - (name ? 1 : 0);
   document.body.classList.toggle('working', !!name);
   // One control at a time: while the toast is up it IS the queue button.
   el('qbtn').hidden = !!name;
@@ -1562,13 +1557,10 @@ async function pollQueue() {
     if (!r.ok) return;
     queueState = await r.json();
   } catch (e) { return; }
-  const busy = queueState.jobs.length || queueState.gathered
-               || Object.keys(queueState.steps || {}).length;
+  const busy = queueState.jobs.length;
   const qbtn = el('qbtn');
   qbtn.className = 'qbtn' + (busy ? ' busy' : '');
-  qbtn.textContent = busy
-    ? 'Queue · ' + (queueState.jobs.length || Object.keys(queueState.steps || {}).length)
-    : 'Queue';
+  qbtn.textContent = busy ? 'Queue · ' + queueState.jobs.length : 'Queue';
   renderActivity();
   if (el('queue').open) renderQueue();
   // Poll faster while something is happening; idle polling every 15s is
@@ -1580,13 +1572,6 @@ async function pollQueue() {
 function renderQueue() {
   const b = el('qbody');
   let h = '';
-  const steps = Object.entries(queueState.steps || {});
-  if (steps.length) {
-    h += steps.map(([key, v]) =>
-      '<div class="qjob"><div>' + esc(key.split('/').pop()) + ': ' + esc(v.step) + '</div>'
-      + '<div class="bar"><i style="width:' + Math.round((v.progress || 0) * 100) + '%"></i></div></div>'
-    ).join('');
-  }
   if (queueState.jobs.length) {
     h += queueState.jobs.map(j =>
       '<div class="qjob"><div style="display:flex;gap:8px;align-items:center">'
@@ -1597,7 +1582,6 @@ function renderQueue() {
       + (j.running ? '<div class="bar"><i style="width:' + Math.round(j.progress * 100) + '%"></i></div>' : '')
       + '</div>').join('');
   }
-  if (queueState.gathered) h += '<p class="muted">' + queueState.gathered + ' rip(s) gathered, not started.</p>';
   if (!h) h = '<p class="muted">Idle. Nothing is ripping or encoding.</p>';
 
   // The backlog is a standing answer about the library, not queued work, so it
@@ -1993,7 +1977,7 @@ function renderSceneDetails(d, path) {
        + '<div class="sdrow"><b>Project</b><span class="sdproject" data-key="' + esc(d.projectKey) + '">'
        + esc(d.project) + '</span></div>'
        + '</div>'
-       + '<button class="sdheart' + (d.favourite ? ' on' : '') + '" data-path="' + esc(path)
+       + '<button class="sdheart' + (d.favourite ? ' on' : '')
        + '" data-key="' + esc(d.projectKey) + '" title="' + (d.favourite ? 'Remove from' : 'Add to')
        + ' favorites">' + ic('heart') + '</button></div>';
 
@@ -2076,19 +2060,12 @@ function renderSceneDetails(d, path) {
 }
 
 el('sdclose').onclick = () => el('sceneDetails').close();
-el('sceneDetails').addEventListener('close', () => {
-  const v = el('sdvid');
-  if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
-});
-
-// Old player still used for Files browser video playback
 // Closing the sheet must actually stop the video. Without this the element is
 // merely hidden and the audio plays on — and on /stream that also leaves an
 // ffmpeg running on the Mac for a film nobody is watching.
 el('sceneDetails').addEventListener('close', () => {
   const v = el('sdvid');
-  if (!v) return;
-  v.pause(); v.removeAttribute('src'); v.load();
+  if (v) { v.pause(); v.removeAttribute('src'); v.load(); }
 });
 
 // Swipe deck for the poster. Drag horizontally to move between artwork; a

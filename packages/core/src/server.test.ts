@@ -8,6 +8,7 @@ import path from 'node:path';
 import type http from 'node:http';
 import { checkServer } from '@dvdstash/contracts';
 import { Core } from './server.js';
+import { thumbPath } from './thumbs.js';
 
 let root: string;
 let server: http.Server;
@@ -25,6 +26,10 @@ before(async () => {
   await fs.writeFile(
     path.join(project, 'Scenes', 'River Road 1 (2001) - Rin Adler - Scene 1, 480p.mp4'),
     'mp4bytes');
+  // The scene's lossless master, beside it — what /stream plays.
+  await fs.writeFile(
+    path.join(project, 'Scenes', 'River Road 1 (2001) - Rin Adler - Scene 1, 480p.mkv'),
+    'mkvbytes');
   await fs.writeFile(path.join(project, 'metadata.md'), `# River Road 1
 
 ## Release
@@ -46,7 +51,41 @@ before(async () => {
 `);
   await fs.mkdir(path.join(root, '_DVD Stash'), { recursive: true });
   await fs.writeFile(path.join(root, '_DVD Stash', 'favorite-performers.md'),
-                     '- Rin Adler\n');
+                     '- Rin Adler\n- Sara Kowalski\n');
+  // Rin has a face on disk, Sara doesn't — /performers must say so for real.
+  await fs.mkdir(path.join(root, '_DVD Stash', 'Performers'), { recursive: true });
+  await fs.writeFile(path.join(root, '_DVD Stash', 'Performers', 'rin-adler.jpg'), 'jpg');
+
+  // A project whose masters still owe MP4s — the encode backlog.
+  const backlog = path.join(root, 'Backlog Film');
+  await fs.mkdir(path.join(backlog, 'Source', 'MKV'), { recursive: true });
+  await fs.writeFile(
+    path.join(backlog, 'Source', 'MKV', 'Backlog Film - Scene 1.mkv'), 'mkv');
+
+  // Projects for the rename-folder step (one to rename, one to collide with).
+  const renameMe = path.join(root, 'Rename Me');
+  await fs.mkdir(renameMe, { recursive: true });
+  await fs.writeFile(path.join(renameMe, 'RENAME_ME.iso'), 'iso');
+
+  // A two-title disc in this core's own record dialect, with a LEGACY
+  // choices file (no title field) — those marks belong to the main title.
+  const twoTitles = path.join(root, 'Two Titles');
+  await fs.mkdir(path.join(twoTitles, 'Metadata'), { recursive: true });
+  await fs.writeFile(path.join(twoTitles, 'TWO_TITLES.iso'), 'iso');
+  await fs.writeFile(path.join(twoTitles, 'Metadata', 'scan-TWO_TITLES.json'),
+    JSON.stringify({
+      disc: 'TWO_TITLES', mainTitle: 2,
+      titles: [
+        { index: 1, duration: 300, chapters: 3, chapterNames: [],
+          chapterDurations: [100, 100, 100] },
+        { index: 2, duration: 600, chapters: 6, chapterNames: [],
+          chapterDurations: [100, 100, 100, 100, 100, 100] },
+      ],
+    }, null, 2));
+  await fs.writeFile(path.join(twoTitles, 'rip-choices.json'), JSON.stringify({
+    groups: [{ label: 'Scene 1', from: 1, to: 3, performers: [] },
+             { label: 'Scene 2', from: 4, to: 6, performers: [] }],
+  }));
 
   // A collection CHILD carrying a Mac-written scan record: the real library
   // is full of both, and both broke on first contact — the resolver joined
@@ -99,8 +138,8 @@ test('the core passes the same contract as the fixtures', async () => {
 
 test('favouriteVia is derived on the server, delimited', async () => {
   const library = await (await fetch(`${base}/library`)).json() as any;
-  const scene = library.projects[0].scenes[0];
-  assert.equal(scene.favouriteVia, 'Rin Adler');
+  const rr1 = library.projects.find((p: any) => p.key === 'River Road 1');
+  assert.equal(rr1.scenes[0].favouriteVia, 'Rin Adler');
 });
 
 test('a Mac-written scan record reads back: titles, chapters, main, kind', async () => {
@@ -397,4 +436,187 @@ test('zero plugins is a clean error, not a crash', async () => {
   })).json() as any;
   assert.ok(String(res.error ?? '').includes('No metadata plugins'),
     JSON.stringify(res));
+});
+
+test('/stream serves an MKV master with ranges and its real content-type', async () => {
+  const rel = 'River Road 1/Scenes/River Road 1 (2001) - Rin Adler - Scene 1, 480p.mkv';
+  const res = await fetch(`${base}/stream?path=${encodeURIComponent(rel)}`,
+                          { headers: { Range: 'bytes=0-3' } });
+  assert.equal(res.status, 206);
+  assert.equal(res.headers.get('content-type'), 'video/x-matroska');
+  assert.equal(await res.text(), 'mkvb');
+});
+
+test('the dead stubs are gone from the wire', async () => {
+  const q = await (await fetch(`${base}/queue`)).json() as any;
+  assert.ok(!('steps' in q), 'steps was a hardcoded {} nothing filled');
+  assert.ok(!('gathered' in q), 'gathered was a hardcoded 0');
+  const library = await (await fetch(`${base}/library`)).json() as any;
+  const p = library.projects[0];
+  for (const dead of ['castPics', 'tags', 'metadataIssue']) {
+    assert.ok(!(dead in p), `${dead} was an always-empty constant`);
+  }
+});
+
+test('hasHeadshot is computed from the face files, not hardcoded', async () => {
+  const payload = await (await fetch(`${base}/performers`)).json() as any;
+  const rin = payload.performers.find((p: any) => p.name === 'Rin Adler');
+  const sara = payload.performers.find((p: any) => p.name === 'Sara Kowalski');
+  assert.equal(rin?.hasHeadshot, true, JSON.stringify(payload));
+  assert.equal(sara?.hasHeadshot, false, JSON.stringify(payload));
+});
+
+test('backlog-dismiss writes .no-encode markers and the count stays down', async () => {
+  const before = await (await fetch(`${base}/queue`)).json() as any;
+  assert.equal(before.backlog, 1, JSON.stringify(before));
+  // POST only — a GET fires from any page's <img src>.
+  const get = await fetch(`${base}/backlog-dismiss`);
+  assert.equal(get.status, 405);
+  const res = await (await fetch(`${base}/backlog-dismiss`, {
+    method: 'POST', body: JSON.stringify({}),
+  })).json() as any;
+  assert.equal(res.ok, true);
+  assert.equal(res.dismissed, 1);
+  // The marker lives with the FOLDER; the masters stay.
+  await fs.stat(path.join(root, 'Backlog Film', '.no-encode'));
+  await fs.stat(path.join(root, 'Backlog Film', 'Source', 'MKV',
+                          'Backlog Film - Scene 1.mkv'));
+  const after = await (await fetch(`${base}/queue`)).json() as any;
+  assert.equal(after.backlog, 0);
+  // And it survives a full recompute from disk.
+  await fetch(`${base}/reload`);
+  const recomputed = await (await fetch(`${base}/queue`)).json() as any;
+  assert.equal(recomputed.backlog, 0);
+});
+
+test('a legacy choices file (no title field) reads as the main title', async () => {
+  const key = encodeURIComponent('Two Titles');
+  const main = await (await fetch(`${base}/chapters?key=${key}`)).json() as any;
+  assert.equal(main.title, 2);                       // mainTitle by default
+  assert.equal(main.chapters.length, 6);
+  assert.equal(main.groups.length, 2);
+  assert.equal(main.chapters[0].start, true);
+  // The same marks must NOT apply to another title.
+  const other = await (await fetch(`${base}/chapters?key=${key}&title=1`)).json() as any;
+  assert.equal(other.title, 1);
+  assert.equal(other.chapters.length, 3);
+  assert.deepEqual(other.groups, []);
+  assert.ok(other.chapters.every((c: any) => !c.start));
+});
+
+test('a boundary set on one title never leaks into another\'s plan', async () => {
+  const key = 'Two Titles';
+  const res = await fetch(`${base}/boundary`, {
+    method: 'POST', body: JSON.stringify({ key, title: 1, chapter: 2 }),
+  });
+  assert.equal(res.status, 200);
+  const choices = JSON.parse(await fs.readFile(
+    path.join(root, 'Two Titles', 'rip-choices.json'), 'utf8'));
+  assert.equal(choices.title, 1, 'choices carry the title they were made on');
+  assert.deepEqual(choices.groups.map((g: any) => [g.from, g.to]), [[2, 3]]);
+  // Title 2's view carries none of title 1's marks…
+  const t2 = await (await fetch(`${base}/chapters?key=Two%20Titles&title=2`)).json() as any;
+  assert.deepEqual(t2.groups, []);
+  assert.ok(t2.chapters.every((c: any) => !c.start));
+  // …and the plan shows the title the choices were made on.
+  const plan = await (await fetch(`${base}/plan?key=Two%20Titles`)).json() as any;
+  assert.equal(plan.title, 1);
+  assert.deepEqual(plan.scenes.map((s: any) => [s.from, s.to]), [[2, 3]]);
+});
+
+test('rename-folder renames the project and the new key resolves', async () => {
+  // Bad names are refused loudly, before anything queues.
+  for (const [name, status] of [['', 400], ['a/b', 400], ['.hidden', 400],
+                                ['River Road 1', 409]] as [string, number][]) {
+    const res = await fetch(`${base}/step`, {
+      method: 'POST',
+      body: JSON.stringify({ key: 'Rename Me', step: 'rename-folder', name }),
+    });
+    assert.equal(res.status, status, `"${name}" must be refused with ${status}`);
+  }
+  await fs.stat(path.join(root, 'Rename Me'));       // refusals renamed nothing
+
+  const ok = await fetch(`${base}/step`, {
+    method: 'POST',
+    body: JSON.stringify({ key: 'Rename Me', step: 'rename-folder', name: 'Renamed Film' }),
+  });
+  assert.equal(ok.status, 200);
+  // The step runs behind the queue and reloads the library; poll for the key.
+  let found = false;
+  for (let i = 0; i < 50 && !found; i += 1) {
+    await new Promise(r => setTimeout(r, 20));
+    const library = await (await fetch(`${base}/library`)).json() as any;
+    found = library.projects.some((p: any) => p.key === 'Renamed Film');
+  }
+  assert.ok(found, 'the renamed key must resolve after the step');
+  await fs.stat(path.join(root, 'Renamed Film'));
+  await assert.rejects(fs.stat(path.join(root, 'Rename Me')));
+  // The queue job's message carries the new key so the page can navigate.
+  const q = await (await fetch(`${base}/queue`)).json() as any;
+  const job = q.jobs.find((j: any) => j.name?.includes('rename-folder'));
+  assert.ok(String(job?.message ?? '').includes('Renamed Film'), JSON.stringify(q.jobs));
+});
+
+test('auto-detect persists its ignore point; plan and chips honor it after reload', async () => {
+  // A five-chapter disc: black fade-ins on 1, 3 and a short black tail on 5.
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'stash-data-'));
+  const fade = path.join(root, 'Fade Film');
+  await fs.mkdir(path.join(fade, 'Metadata'), { recursive: true });
+  await fs.writeFile(path.join(fade, 'FADE_FILM.iso'), 'iso');
+  await fs.writeFile(path.join(fade, 'Metadata', 'scan-FADE_FILM.json'),
+    JSON.stringify({
+      disc: 'FADE_FILM', mainTitle: 1,
+      titles: [{ index: 1, duration: 1290, chapters: 5, chapterNames: [],
+                 chapterDurations: [300, 300, 300, 300, 90] }],
+    }));
+  const yavg: Record<string, number> = { '1': 1, '2': 50, '3': 1, '4': 50, '5': 1 };
+  for (const c of Object.keys(yavg)) {
+    const file = thumbPath(dataDir, 'FADE_FILM', 1, Number(c));
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, 'png');
+  }
+  const core = new Core({
+    roots: [root], dataDir,
+    // ffmpeg signalstats, scripted: each thumb reads back its YAVG.
+    runner: async (_bin, args, onLine) => {
+      const file = String(args[args.indexOf('-i') + 1] ?? '');
+      const m = /t1-c(\d+)\.png$/.exec(file);
+      const v = m ? yavg[m[1]] : undefined;
+      if (v !== undefined) onLine?.(`YAVG=${v}`);
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  });
+  await core.reload();
+  const server = core.serve();
+  await new Promise<void>(resolve => server.listen(0, () => resolve()));
+  const addr = server.address();
+  const b = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`;
+  try {
+    const auto = await (await fetch(`${b}/auto-scenes`, {
+      method: 'POST', body: JSON.stringify({ key: 'Fade Film' }),
+    })).json() as any;
+    assert.equal(auto.ok, true, JSON.stringify(auto));
+    assert.deepEqual(auto.starts, [1, 3]);
+    assert.equal(auto.ignoreFrom, 5);
+    // Persisted, not just returned: the file carries the ignore point…
+    const choices = JSON.parse(await fs.readFile(
+      path.join(fade, 'rip-choices.json'), 'utf8'));
+    assert.equal(choices.ignoreFrom, 5);
+    assert.equal(choices.title, 1);
+    assert.deepEqual(choices.groups.map((g: any) => [g.from, g.to]), [[1, 2], [3, 4]]);
+    // …so a fresh read after reload still excludes the tail.
+    await fetch(`${b}/reload`);
+    const plan = await (await fetch(`${b}/plan?key=Fade%20Film`)).json() as any;
+    assert.deepEqual(plan.ignored, [5]);
+    assert.deepEqual(plan.scenes.map((s: any) => [s.from, s.to]), [[1, 2], [3, 4]]);
+    // /plan answers hasThumb from the same cache /chapters reads.
+    assert.equal(plan.scenes[0].hasThumb, true);
+    // And the chips: chapters at/after the ignore point are marked.
+    const chapters = await (await fetch(`${b}/chapters?key=Fade%20Film`)).json() as any;
+    assert.equal(chapters.chapters[4].ignored, true);
+    assert.equal(chapters.chapters[0].ignored, false);
+  } finally {
+    server.close();
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
 });

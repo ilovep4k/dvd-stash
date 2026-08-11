@@ -21,9 +21,13 @@ export type Runner = (bin: string, args: string[],
 // so a cancelled pipeline's next stage dies before it starts. Without it the
 // queue's cancel was a label: the job read "cancelled" while makemkvcon kept
 // reading the disc to the end.
-export const spawnRunner: Runner = (bin, args, onLine, signal) =>
-  new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { signal });
+export const spawnRunner: Runner = async (bin, args, onLine, signal) => {
+  // Resolve through findTool so a docker/launchd process with a bare PATH
+  // still finds makemkvcon inside MakeMKV.app or ffmpeg under Homebrew —
+  // this is the one choke point every pipeline spawn goes through.
+  const resolved = await resolveTool(bin);
+  return new Promise((resolve, reject) => {
+    const child = spawn(resolved, args, { signal });
     let stdout = '';
     let stderr = '';
     let buf = '';
@@ -41,6 +45,7 @@ export const spawnRunner: Runner = (bin, args, onLine, signal) =>
       resolve({ code: code ?? -1, stdout, stderr });
     });
   });
+};
 
 // Where the tools actually live when PATH doesn't say: the Mac app's search
 // paths (MakeMKV.app bundle, Homebrew) plus the Linux/NAS spots the docker
@@ -53,12 +58,12 @@ const EXTRA_DIRS = [
   '/usr/bin',
 ];
 
-export async function findTool(name: string): Promise<string | null> {
-  const dirs = [
+export async function findTool(name: string, dirs?: string[]): Promise<string | null> {
+  const search = dirs ?? [
     ...(process.env.PATH ?? '').split(path.delimiter).filter(Boolean),
     ...EXTRA_DIRS,
   ];
-  for (const dir of dirs) {
+  for (const dir of search) {
     const candidate = path.join(dir, name);
     try {
       await access(candidate, constants.X_OK);
@@ -66,4 +71,18 @@ export async function findTool(name: string): Promise<string | null> {
     } catch { /* keep looking */ }
   }
   return null;
+}
+
+// Cached per bin name — one filesystem hunt per tool per process, not per
+// spawn. A bin found nowhere still attempts the bare name: PATH may resolve
+// it at spawn time even when access() couldn't (shims, NixOS, etc.).
+const toolCache = new Map<string, Promise<string>>();
+
+function resolveTool(bin: string): Promise<string> {
+  let cached = toolCache.get(bin);
+  if (!cached) {
+    cached = findTool(bin).then(found => found ?? bin);
+    toolCache.set(bin, cached);
+  }
+  return cached;
 }

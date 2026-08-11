@@ -26,6 +26,22 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
+// ---- The server's contract, as two lists ----
+// Lexical but cheap: the page once shipped two buttons (scrape-all, rip-all)
+// whose steps the server deliberately 501s, and two fetches (/stream,
+// /backlog-dismiss) to routes that didn't exist. Every step the page posts and
+// every route it fetches must be named here.
+// Keep STEPS in step with server.ts's runnable map.
+const STEPS = ['scan', 'encode', 'encode-all', 'rip-title', 'thumbs', 'tidy',
+               'scenes', 'rename', 'rename-folder', 'full'];
+// Keep ROUTES in step with server.ts's router.
+const ROUTES = ['/library', '/cover', '/headshot', '/scene-thumb', '/images',
+  '/titles', '/chapters', '/thumb', '/plan', '/files', '/log', '/queue',
+  '/notices', '/performers', '/favorites', '/scene-details', '/video',
+  '/stream', '/step', '/title-kind', '/boundary', '/auto-scenes',
+  '/rip-scenes', '/job-cancel', '/backlog-dismiss', '/queue-clear',
+  '/metadata-search', '/metadata-import', '/scene-favorite'];
+
 // The canonical page is the core's web/index.html now (extracted from
 // LibraryServer.swift — CLAUDE.md: "edit THIS copy"). Check the copy that ships.
 const SWIFT = path.join(__dirname, '..', 'packages', 'core', 'web', 'index.html');
@@ -63,6 +79,59 @@ const undef = [...usedVars].filter(v => !defined.has(v));
 check(undef.length === 0, 'every CSS custom property is defined' +
       (undef.length ? ' — missing: ' + undef.join(', ') : ''));
 
+// ---- 3b. Every id produced is read by something ----
+// The inverse of check 2: an id nothing reads is wiring that fell off the
+// other end — id="imghead" sat in the markup for months with no reader.
+// Readers are el()/getElementById, '#id' strings (CSS selectors and
+// closest('#x')); hex colours also match '#\w+' but no id is named like one.
+const readIds = new Set([
+  ...src.matchAll(/el\('([\w-]+)'\)/g),
+  ...src.matchAll(/getElementById\('([\w-]+)'\)/g),
+  ...src.matchAll(/#([A-Za-z][\w-]*)/g),
+].map(m => m[1]));
+const unread = [...produced].filter(id => !readIds.has(id));
+check(unread.length === 0, 'every produced id has a reader' +
+      (unread.length ? ' — orphans: ' + unread.join(', ') : ''));
+
+// ---- 3c. Every step the page posts is one the server runs ----
+// data-step attributes plus steps named inline in post() bodies.
+const steps = new Set([
+  ...src.matchAll(/data-step="([\w-]+)"/g),
+  ...js.matchAll(/step:\s*'([\w-]+)'/g),
+].map(m => m[1]));
+const badSteps = [...steps].filter(s => !STEPS.includes(s));
+check(badSteps.length === 0, 'every posted step is in the server registry' +
+      (badSteps.length ? ' — unknown: ' + badSteps.join(', ') : ''));
+
+// ---- 3d. Every route the page fetches is one the server serves ----
+const fetched = new Set([...js.matchAll(/'(\/[a-z][a-z-]*)'/g)].map(m => m[1]));
+const badRoutes = [...fetched].filter(r => !ROUTES.includes(r));
+check(badRoutes.length === 0, 'every fetched route is in the server router' +
+      (badRoutes.length ? ' — unknown: ' + badRoutes.join(', ') : ''));
+
+// ---- 3e. Every CSS class selector is produced somewhere ----
+// .scene and .play survived a rewrite of the section that used them; the rule
+// stayed and styled nothing. Producers: class="…" segments (including ones a
+// concatenation truncates), className assignments, classList calls, and the
+// `cond ? ' x' : ''` append idiom. A few classes arrive from DATA (job levels,
+// title kinds, pill tones) and are whitelisted by name.
+const style = (src.match(/<style>([\s\S]*?)<\/style>/) || ['', ''])[1]
+  .replace(/\/\*[\s\S]*?\*\//g, '');
+const cssClasses = new Set([...style.matchAll(/\.([a-zA-Z][\w-]*)/g)].map(m => m[1]));
+const producedCls = new Set(['warning', 'error',      // logline + e.level
+                             'feature', 'junk',       // kindsel + t.kind
+                             'green', 'orange']);     // pill(…, tone)
+for (const m of src.matchAll(/class="([\w -]*)/g))
+  m[1].split(/\s+/).forEach(t => t && producedCls.add(t));
+for (const m of src.matchAll(/className\s*=\s*'([\w -]*)/g))
+  m[1].split(/\s+/).forEach(t => t && producedCls.add(t));
+for (const m of src.matchAll(/classList\.(?:add|remove|toggle)\(\s*'([\w-]+)'/g))
+  producedCls.add(m[1]);
+for (const m of src.matchAll(/\?\s*' ?([\w-]+)'/g)) producedCls.add(m[1]);
+const deadCls = [...cssClasses].filter(c => !producedCls.has(c));
+check(deadCls.length === 0, 'every CSS class selector is produced' +
+      (deadCls.length ? ' — dead: ' + deadCls.map(c => '.' + c).join(', ') : ''));
+
 // ---- 4. It renders ----
 function mkEl(id) {
   return {
@@ -92,9 +161,9 @@ function mkEl(id) {
 
 const FULL = {
   key: 'Demo', title: 'Demo', folder: 'Demo', year: 2003, studio: 'S',
-  cast: ['A Performer', 'B Performer'], castPics: ['A Performer'], preferred: ['A Performer'],
+  cast: ['A Performer', 'B Performer'], preferred: ['A Performer'],
   alsoStarring: ['A Man', 'B Man'],
-  performers: ['A Performer'], tags: ['tag'], collection: '',
+  performers: ['A Performer'], collection: '',
   sourceBadge: 'ISO', sourceTerm: 'iso', fpsClass: '60fps', fieldCadence: 'interlaced',
   fieldCadenceDetail: 'idet: TFF 502', scanClass: 'interlaced',
   exported: true, awaitingExport: false, masters: 2, organized: true,
@@ -112,12 +181,12 @@ const FULL = {
     { name: 'Demo - A Performer - Scene 2, 480p', path: 'Demo/Scenes/b.mp4', bytes: 12345678,
       favourite: false, favouriteVia: 'A Performer' },
   ],
-  metadataIssue: 'Marketplace found nothing for this title', noBreakdown: false,
+  noBreakdown: false,
 };
 // The other shape that breaks things: a folder nobody has touched.
 const BARE = {
   key: 'Bare', title: 'Bare', folder: 'Bare', scenes: [], cast: [], breakdown: [],
-  artwork: [], preferred: [], tags: [], performers: [], noBreakdown: true, masters: 0,
+  artwork: [], preferred: [], performers: [], noBreakdown: true, masters: 0,
 };
 
 const real = process.argv[2] && fs.existsSync(process.argv[2])
@@ -237,28 +306,24 @@ favoritesData = { page: 0, pageCount: 0, total: 0, items: [] };
 renderFavorites();
 report.favouritesEmpty = el('favbody').innerHTML;
 
-// The activity toast, in its three shapes: a running rip with progress, a
-// running step (organize/scan — no rip), and idle, where it must vanish and
-// hand the corner back to the Queue pill.
-queueState = { jobs: [{ id: 1, name: 'Rip River Road 2', message: 'Title 1 of 3',
-                        running: true, progress: 0.42 }],
-               gathered: 0, steps: { 'lib/Other Film': { step: 'Organize', progress: 0.5 } } };
+// The activity toast, in its three shapes: running work with progress, idle,
+// where it must vanish and hand the corner back to the Queue pill, and a
+// cancelled job. /queue is jobs-only now — no steps, no gathered.
+queueState = { jobs: [
+  { id: 1, name: 'Rip River Road 2', message: 'Title 1 of 3', running: true, progress: 0.42 },
+  { id: 2, name: 'Encode Other Film', message: '', running: true, progress: 0.1 },
+] };
 renderActivity();
 report.activity = el('abar').hidden ? '' : el('abar').innerHTML;
 report.activityQbtnHidden = el('qbtn').hidden;
-queueState = { jobs: [], gathered: 0,
-               steps: { 'lib/River Road 3': { step: 'Scanning disc', progress: 0.2 } } };
-renderActivity();
-report.activityStep = el('abar').hidden ? '' : el('abar').innerHTML;
-queueState = { jobs: [], gathered: 0, steps: {} };
+queueState = { jobs: [] };
 renderActivity();
 report.activityIdle = !el('abar').hidden;
 report.activityQbtnBack = el('qbtn').hidden;
 // A cancelled job lingers in the queue sheet until cleared — the toast must
 // not stay up calling finished work "waiting".
 queueState = { jobs: [{ id: 1, name: 'Rip X', running: false, failed: true,
-                        message: 'cancelled', progress: 0 }],
-               gathered: 0, steps: {} };
+                        message: 'cancelled', progress: 0 }] };
 renderActivity();
 report.activityCancelled = !el('abar').hidden;
 `;
@@ -278,16 +343,15 @@ check(r.rendered === r.total, `every project produced output (${r.rendered}/${r.
 // "Didn't throw" and "drew the section" are different claims.
 const want = {
   'Starring box': 'boxhead">Starring<',
-  'headshot request': '/headshot?',
   'cast face button': 'class="face"',
-  'metadata banner': 'Metadata needs you',
   'Scene Plan box': 'id="planbox"',
   'Files box': 'id="doFiles"',
   'Scene Ripper button': 'data-act="ripper"',
   'sticky header': 'id="mhead"',
   'header action menu': 'id="mmenu"',
   'header eye toggle': 'id="mEye"',
-  'Scrape All button': 'data-step="scrape-all"',
+  'Rename from IAFD button': 'data-step="rename"',
+  'Rename Folder button': 'data-act="rename"',
   'scene card': 'class="scard"',
   'scene thumbnail request': '/scene-thumb?',
   'favourite star': 'class="sfav"',
@@ -424,9 +488,6 @@ check(r.activity.includes('+1 more'),
       'activity toast: counts the work behind the lead job');
 check(r.activityQbtnHidden === true,
       'activity toast: replaces the Queue pill while work runs');
-check(r.activityStep.includes('River Road 3') && r.activityStep.includes('Scanning disc')
-      && r.activityStep.includes('width:20%'),
-      'activity toast: a step without a rip still shows, with its progress');
 check(r.activityIdle === false && r.activityQbtnBack === false,
       'activity toast: idle hides it and hands back the Queue pill');
 check(r.activityCancelled === false,

@@ -190,8 +190,10 @@ export class Core {
 
     // Mutating routes are POST ONLY — a GET fires from any page's <img src>,
     // so a drive-by page could start an organize.
+    // /rip-masters lands with its handler — listing it early made a 501 look
+    // like a wired route.
     const control = ['/step', '/title-kind', '/queue-clear', '/job-cancel',
-                     '/metadata-search', '/metadata-import', '/rip-masters',
+                     '/metadata-search', '/metadata-import', '/backlog-dismiss',
                      '/scene-favorite', '/boundary', '/auto-scenes', '/rip-scenes'];
     if (control.includes(url.pathname)) {
       if (req.method !== 'POST') return json(405, { error: 'POST only' });
@@ -212,6 +214,22 @@ export class Core {
         case '/queue-clear':
           this.queue.clearFinished();
           return json(200, { ok: true });
+        case '/backlog-dismiss': {
+          // The backlog is DERIVED from disk, so "dismiss" can only mean
+          // "stop counting these": a .no-encode marker in each waiting
+          // project's folder. Nothing is deleted; the masters stay.
+          let dismissed = 0;
+          for (let i = 0; i < this.payloads.length; i += 1) {
+            if (!this.payloads[i].awaitingExport) continue;
+            await fs.writeFile(path.join(this.projects[i].path, '.no-encode'), '');
+            // Recompose THIS project so the count drops without a full
+            // library walk — same reasoning as /scene-favorite.
+            this.payloads[i] = await composeProject(this.projects[i],
+              { preferred: this.preferred });
+            dismissed += 1;
+          }
+          return json(200, { ok: true, dismissed });
+        }
         case '/boundary': {
           // Toggle one chapter as a scene start; groups are DERIVED from the
           // start set, and each start keeps its performers across a rebuild.
@@ -223,21 +241,25 @@ export class Core {
           }
           const choices = await this.readChoicesFile(found.scanned) ?? {};
           // Seed from BOTH dialects — toggling one chapter on a Mac-marked
-          // disc must keep the Mac's other marks, not wipe them.
+          // disc must keep the Mac's other marks, not wipe them. The title
+          // scopes the read AND the write: marks on title 3 stay on title 3.
           const disc0 = found.scanned.discs[0];
           const rec = disc0 ? await this.scanRecord(found.scanned, disc0.name) : null;
-          const mainT = (rec?.titles ?? []).find((t: any) => t.index === rec.mainTitle)
+          const titleIndex = Number(body.title) || rec?.mainTitle || 0;
+          const mainT = (rec?.titles ?? []).find((t: any) => t.index === titleIndex)
             ?? rec?.titles?.[0];
           const starts = new Set<number>(
-            choiceGroups(choices, mainT?.index ?? 0, mainT?.chapters ?? 0).map(g => g.from));
+            choiceGroups(choices, mainT?.index ?? 0, mainT?.chapters ?? 0,
+                         rec?.mainTitle ?? 0).map(g => g.from));
           if (starts.has(chapter)) starts.delete(chapter); else starts.add(chapter);
-          await this.writeGroups(found.scanned, [...starts], choices);
+          await this.writeGroups(found.scanned, [...starts], choices, mainT?.index);
           return json(200, { ok: true });
         }
         case '/auto-scenes': {
           const found = this.project(typeof body.key === 'string' ? body.key : null);
           if (!found) return json(404, { ok: false, error: 'unknown project' });
-          const result = await this.autoScenes(found.scanned);
+          const result = await this.autoScenes(found.scanned,
+            Number(body.title) || undefined);
           if ('error' in result) return json(200, { ok: false, error: result.error });
           return json(200, { ok: true, starts: result.starts,
                              ignoreFrom: result.ignoreFrom });
@@ -247,8 +269,12 @@ export class Core {
           // reads are the ones /boundary and /auto-scenes just saved.
           const found = this.project(typeof body.key === 'string' ? body.key : null);
           if (!found) return json(404, { ok: false, error: 'unknown project' });
+          // The rip lands on the title the CHOICES were made on; the body's
+          // title only decides when no choices name one.
+          const ripTitle = Number(body.title) || undefined;
           return json(200, { ok: true,
-            job: this.queueStep(found, 'rip-title', stepRipTitle) });
+            job: this.queueStep(found, 'rip-title',
+                                ctx => stepRipTitle(ctx, ripTitle)) });
         }
         case '/scene-favorite': {
           // The heart lands in the project's own scenes.json — the same file
@@ -288,12 +314,33 @@ export class Core {
           const found = this.project(typeof body.key === 'string' ? body.key : null);
           if (!found) return json(404, { ok: false, error: 'unknown project' });
           const step = String(body.step ?? '');
+          const newName = typeof body.name === 'string' ? body.name.trim() : '';
+          if (step === 'rename-folder') {
+            // Reject loudly BEFORE queueing — a 400 here beats a failed job
+            // the page has to go digging in the queue for.
+            const bad = !newName ? 'a folder name is required'
+              : /[/\\]/.test(newName) ? 'a folder name cannot contain path separators'
+              : newName.startsWith('.') ? 'a folder name cannot start with a dot'
+              : null;
+            if (bad) return json(400, { ok: false, error: bad });
+            if (newName !== found.scanned.folder) {
+              const sibling = path.join(path.dirname(found.scanned.path), newName);
+              if (await fs.stat(sibling).then(() => true).catch(() => false)) {
+                return json(409, { ok: false,
+                  error: `"${newName}" already exists beside this project` });
+              }
+            }
+          }
           const runnable: Record<string, (ctx: StepContext) => Promise<string>> = {
             'scan': stepScan,
             'encode': stepEncode,
             'encode-all': stepEncode,
             'rip-title': stepRipTitle,
             'thumbs': (ctx: StepContext) => this.stepThumbs(ctx),
+            // Renames the PROJECT FOLDER (the folder name drives title,
+            // metadata and organize). Distinct from 'rename', which renames
+            // scene FILES from the IAFD breakdown.
+            'rename-folder': ctx => this.stepRenameFolder(ctx, newName),
             // Organize family — dynamic imports keep the registration inside
             // this one block (the map is the single place steps are named).
             'tidy': ctx => import('./organize.js').then(m => m.stepTidy(ctx)),
@@ -391,6 +438,8 @@ export class Core {
       case '/library':
         return json(200, { projects: this.payloads });
       case '/reload':
+        // NOT a duplicate of /library: that serves the cached payloads, this
+        // rescans the roots from disk — the headless "Rescan Collection".
         await this.reload();
         return json(200, { ok: true, projects: this.payloads.length });
       case '/titles': {
@@ -424,7 +473,8 @@ export class Core {
         if (!found) return json(404, { error: 'unknown project' });
         // Never GENERATES frames — a minute of disc work is the wrong thing
         // for a page-load to start. Says what exists; POST /step thumbs makes.
-        return json(200, await this.chaptersFor(found.scanned));
+        return json(200, await this.chaptersFor(found.scanned,
+          Number(url.searchParams.get('title')) || undefined));
       }
       case '/thumb': {
         const found = this.project(key);
@@ -438,7 +488,7 @@ export class Core {
       case '/scene-details':
         return json(200, await this.sceneDetails(url.searchParams.get('path') ?? ''));
       case '/performers':
-        return json(200, this.performersPayload());
+        return json(200, await this.performersPayload());
       case '/favorites':
         return json(200, this.favoritesPayload(Number(url.searchParams.get('page') ?? 0)));
       case '/queue':
@@ -448,6 +498,10 @@ export class Core {
       case '/log':
         return json(200, { entries: this.logRing.slice(-100) });
       case '/video':
+      case '/stream':
+        // Same handler, both names: /video is the page's MP4 route, /stream
+        // its MKV-master route — the content-type comes off the extension
+        // either way, so there is nothing for the two to disagree about.
         return this.streamVideo(req, res, url.searchParams.get('path') ?? '');
       case '/cover': {
         const resolved = this.resolveLibraryPath(url.searchParams.get('path') ?? '');
@@ -455,23 +509,9 @@ export class Core {
         return this.sendFile(res, resolved);
       }
       case '/headshot': {
-        // Takes what the thing IS — a NAME — and looks it up: faces live in
-        // <root>/_DVD Stash/Performers as slugged filenames ("Lela Star" →
-        // lela-star.jpg), outside any project, so no path resolver applies.
-        const name = url.searchParams.get('name') ?? '';
-        const slug = name.toLowerCase().normalize('NFD')
-          .replace(/[̀-ͯ]/g, '')
-          .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-        if (!slug) return json(404, { error: 'no such face' });
-        for (const root of this.options.roots) {
-          for (const ext of ['jpg', 'jpeg', 'png', 'webp']) {
-            const face = path.join(root, '_DVD Stash', 'Performers', `${slug}.${ext}`);
-            if (await fs.stat(face).then(s => s.isFile()).catch(() => false)) {
-              return this.sendFile(res, face);
-            }
-          }
-        }
-        return json(404, { error: 'no such face' });
+        const face = await this.headshotFile(url.searchParams.get('name') ?? '');
+        if (!face) return json(404, { error: 'no such face' });
+        return this.sendFile(res, face);
       }
       case '/scene-thumb': {
         // A poster frame per scene MP4, decoded once and cached under the
@@ -637,22 +677,51 @@ export class Core {
     return job.id;
   }
 
+  /** Renames the PROJECT FOLDER — the folder name drives title, metadata and
+   *  organize. The route validated the name; the collision re-check here
+   *  covers the gap between request and queue turn. */
+  private async stepRenameFolder(ctx: StepContext, name: string): Promise<string> {
+    if (name === ctx.project.folder) return `already named "${name}"`;
+    const target = path.join(path.dirname(ctx.project.path), name);
+    if (await fs.stat(target).then(() => true).catch(() => false)) {
+      throw new Error(`"${name}" already exists beside this project`);
+    }
+    await fs.rename(ctx.project.path, target);
+    // queueStep reloads the library after every step, so the new key
+    // resolves as soon as this message lands; the message CARRIES the key
+    // so the page can navigate to it.
+    return `renamed to ${name}`;
+  }
+
   /** Groups derived from a start set: each start owns the chapters up to the
-   *  next start. Performers survive a rebuild by their start chapter. */
-  private async writeGroups(project: ScannedProject, starts: number[], choices: any) {
+   *  next start (capped at the ignore point when one is saved). Performers
+   *  survive a rebuild by their start chapter — but only on the SAME title;
+   *  marks are scoped by choices.title, so starts on title 3 replace title
+   *  3's plan and never bleed into title 1's. */
+  private async writeGroups(project: ScannedProject, starts: number[], choices: any,
+                            title?: number) {
     const disc = project.discs[0];
     const record = disc ? await this.scanRecord(project, disc.name) : null;
-    const main = (record?.titles ?? []).find((t: any) => t.index === record.mainTitle)
+    const titleIndex = title ?? choices.title ?? record?.mainTitle;
+    const main = (record?.titles ?? []).find((t: any) => t.index === titleIndex)
       ?? record?.titles?.[0];
     const count = main?.chapters ?? 0;
     const durations: number[] = main?.chapterDurations ?? [];
     const kept: Record<number, string[]> = {};
-    for (const g of choices.groups ?? []) {
-      if (Array.isArray(g.performers)) kept[g.from] = g.performers;
+    if ((choices.title ?? record?.mainTitle) === titleIndex) {
+      for (const g of choices.groups ?? []) {
+        if (Array.isArray(g.performers)) kept[g.from] = g.performers;
+      }
+    } else {
+      // A different title: its ignore point belongs to the old plan too.
+      delete choices.ignoreFrom;
     }
-    const ordered = [...starts].filter(s => s >= 1 && s <= count).sort((a, b) => a - b);
+    choices.title = titleIndex;
+    const ignore = typeof choices.ignoreFrom === 'number' ? choices.ignoreFrom : count + 1;
+    const ordered = [...starts].filter(s => s >= 1 && s < ignore && s <= count)
+      .sort((a, b) => a - b);
     choices.groups = ordered.map((from, i) => {
-      const to = (ordered[i + 1] ?? count + 1) - 1;
+      const to = Math.min((ordered[i + 1] ?? count + 1) - 1, ignore - 1);
       const duration = durations.length
         ? durations.slice(from - 1, to).reduce((n, d) => n + d, 0)
         : count ? Math.round((main?.duration ?? 0) / count) * (to - from + 1) : 0;
@@ -663,16 +732,29 @@ export class Core {
                        JSON.stringify(choices, null, 2));
   }
 
+  /** The saved ignore point for one title, from EITHER dialect — this core's
+   *  own (choices.ignoreFrom, scoped by choices.title) or the Mac ripper's
+   *  (t<N>.ignoreFrom). Chapters at/after it are credits, not scenes. */
+  private ignorePoint(choices: any, title: number, mainTitle: number): number | null {
+    if (typeof choices?.ignoreFrom === 'number'
+        && (choices.title ?? mainTitle) === title) {
+      return choices.ignoreFrom;
+    }
+    const t = choices?.[`t${title}`];
+    return typeof t?.ignoreFrom === 'number' ? t.ignoreFrom : null;
+  }
+
   /** The fade-in model against this disc's own chapters: durations from the
    *  scan record, black-start flags measured off the cached chapter frames
    *  (ffmpeg signalstats YAVG; the disc's own frames say where "black" is).
    *  No frames yet → the chapter-name suggestions stand in. */
-  private async autoScenes(project: ScannedProject):
+  private async autoScenes(project: ScannedProject, title?: number):
       Promise<{ starts: number[]; ignoreFrom: number | null } | { error: string }> {
     const disc = project.discs[0];
     const record = disc ? await this.scanRecord(project, disc.name) : null;
     if (!disc || !record) return { error: 'scan the disc first' };
-    const main = (record.titles ?? []).find((t: any) => t.index === record.mainTitle)
+    const titleIndex = title ?? record.mainTitle;
+    const main = (record.titles ?? []).find((t: any) => t.index === titleIndex)
       ?? record.titles[0];
     const count = main?.chapters ?? 0;
     if (!count) return { error: 'the scan record lists no chapters' };
@@ -702,27 +784,37 @@ export class Core {
     }));
     const result = detectScenes(chapters);
     const choices = await this.readChoicesFile(project) ?? {};
-    await this.writeGroups(project, result.starts, choices);
+    // Detecting on a different title starts a fresh plan — its performers
+    // are keyed by start CHAPTER and would otherwise leak across titles.
+    if ((choices.title ?? record.mainTitle) !== main.index) delete choices.groups;
+    // The ignore point PERSISTS with the choices — returning it and saving
+    // only the groups made reload forget the tail it had just excluded.
+    choices.title = main.index;
+    if (result.ignoreFrom === null) delete choices.ignoreFrom;
+    else choices.ignoreFrom = result.ignoreFrom;
+    await this.writeGroups(project, result.starts, choices, main.index);
     this.log('info', `${project.folder}: auto-detect marked ${result.starts.length} `
       + `scene start(s) (${yavg.size}/${count} frames measured)`);
     return result;
   }
 
-  private async chaptersFor(project: ScannedProject) {
+  private async chaptersFor(project: ScannedProject, title?: number) {
     const disc = project.discs[0];
     const record = disc ? await this.scanRecord(project, disc.name) : null;
     if (!disc || !record) {
       return { scanned: false, title: 0, thumbsReady: false,
                titles: [], chapters: [], groups: [] };
     }
-    const main = (record.titles ?? []).find((t: any) => t.index === record.mainTitle)
+    const titleIndex = title ?? record.mainTitle;
+    const main = (record.titles ?? []).find((t: any) => t.index === titleIndex)
       ?? record.titles?.[0];
     const choices = await this.readChoicesFile(project);
     const count = main?.chapters ?? 0;
     // choiceGroups reads BOTH dialects — this core's groups and the Mac
     // ripper's t<N> boundaries — so a hand-marked disc shows its marks.
-    const groups = choiceGroups(choices, main?.index ?? 0, count);
+    const groups = choiceGroups(choices, main?.index ?? 0, count, record.mainTitle);
     const starts = new Set<number>(groups.map(g => g.from));
+    const ignoreFrom = this.ignorePoint(choices, main?.index ?? 0, record.mainTitle);
     const chapters = [];
     let thumbs = 0;
     for (let i = 1; i <= count; i += 1) {
@@ -738,7 +830,7 @@ export class Core {
         duration: main.chapterDurations?.[i - 1]
           ?? (count ? Math.round((main.duration ?? 0) / count) : 0),
         start: starts.has(i),
-        ignored: false,
+        ignored: ignoreFrom !== null && i >= ignoreFrom,
         hasThumb,
         name: main.chapterNames?.[i - 1] ?? '',
       });
@@ -801,14 +893,20 @@ export class Core {
       const choices = JSON.parse(raw);
       const disc = project.discs[0];
       const record = disc ? await this.scanRecord(project, disc.name) : null;
-      const main = (record?.titles ?? []).find((t: any) => t.index === record.mainTitle)
+      // The plan shows the title the choices were MADE on — a legacy file
+      // without one means the main title.
+      const titleIndex = typeof choices.title === 'number'
+        ? choices.title : record?.mainTitle;
+      const main = (record?.titles ?? []).find((t: any) => t.index === titleIndex)
         ?? record?.titles?.[0];
       // Both dialects again — a disc the Mac's ripper marked has a plan.
-      const groups = choiceGroups(choices, main?.index ?? 0, main?.chapters ?? 0);
-      return {
-        title: main?.index ?? choices.title ?? 0,
-        ignored: choices.ignored ?? [],
-        scenes: groups.map(g => ({
+      const groups = choiceGroups(choices, main?.index ?? 0, main?.chapters ?? 0,
+                                  record?.mainTitle ?? 0);
+      const ignoreFrom = this.ignorePoint(choices, main?.index ?? 0,
+                                          record?.mainTitle ?? 0);
+      const scenes = [];
+      for (const g of groups) {
+        scenes.push({
           label: g.label,
           from: g.from, to: g.to,
           duration: main?.chapterDurations?.length
@@ -816,8 +914,23 @@ export class Core {
                 .reduce((n: number, d: number) => n + d, 0)
             : 0,
           performer: g.performers.join(' & '),
-          poster: g.from, hasThumb: false,
-        })),
+          poster: g.from,
+          // The thumb cache is the answer /chapters gives — same check here,
+          // never a constant.
+          hasThumb: disc && this.options.dataDir
+            ? await fs.stat(thumbPath(this.options.dataDir, disc.name,
+                                      main?.index ?? 0, g.from))
+                .then(() => true).catch(() => false)
+            : false,
+        });
+      }
+      return {
+        title: main?.index ?? 0,
+        // Derived from the saved ignore point, not a key nothing writes.
+        ignored: ignoreFrom === null ? []
+          : Array.from({ length: Math.max(0, (main?.chapters ?? 0) - ignoreFrom + 1) },
+                       (_, i) => ignoreFrom + i),
+        scenes,
       };
     } catch {
       return { title: 0, ignored: [], scenes: [] };
@@ -911,7 +1024,25 @@ export class Core {
     };
   }
 
-  private performersPayload() {
+  /** Takes what the thing IS — a NAME — and looks it up: faces live in
+   *  <root>/_DVD Stash/Performers as slugged filenames ("Lela Star" →
+   *  lela-star.jpg), outside any project, so no path resolver applies.
+   *  The one resolver serves /headshot AND answers hasHeadshot. */
+  private async headshotFile(name: string): Promise<string | null> {
+    const slug = name.toLowerCase().normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    if (!slug) return null;
+    for (const root of this.options.roots) {
+      for (const ext of ['jpg', 'jpeg', 'png', 'webp']) {
+        const face = path.join(root, '_DVD Stash', 'Performers', `${slug}.${ext}`);
+        if (await fs.stat(face).then(s => s.isFile()).catch(() => false)) return face;
+      }
+    }
+    return null;
+  }
+
+  private async performersPayload() {
     const films = new Map<string, number>();
     for (const p of this.payloads) {
       for (const name of p.cast) films.set(name, (films.get(name) ?? 0) + 1);
@@ -919,11 +1050,16 @@ export class Core {
     const listed = this.preferred.length
       ? this.preferred.filter(n => films.has(n))
       : [...films.keys()];
-    return {
-      performers: listed.map(name => ({
-        name, films: films.get(name) ?? 0, hasHeadshot: false,
-      })),
-    };
+    const performers = [];
+    for (const name of listed) {
+      performers.push({
+        name, films: films.get(name) ?? 0,
+        // One stat per performer per call — this is one route call, not a
+        // render loop, and the resolver is the same one /headshot serves.
+        hasHeadshot: await this.headshotFile(name) !== null,
+      });
+    }
+    return { performers };
   }
 
   private favoritesPayload(page: number) {
@@ -956,7 +1092,7 @@ export class Core {
     // list with removable items.
     const owing = this.payloads.filter(p => p.awaitingExport);
     return {
-      jobs: this.queue.list(), gathered: 0, steps: {},
+      jobs: this.queue.list(),
       backlog: owing.length,
       backlogMasters: owing.reduce((n, p) => n + p.masters, 0),
       backlogNames: owing.map(p => p.title).slice(0, 10),
@@ -990,8 +1126,12 @@ export class Core {
     const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? '');
     const start = range ? Number(range[1]) : 0;
     const end = Math.min(range?.[2] ? Number(range[2]) : start + CHUNK - 1, stat.size - 1);
+    const mimes: Record<string, string> = {
+      '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime',
+      '.mkv': 'video/x-matroska',
+    };
     res.writeHead(range ? 206 : 200, {
-      'Content-Type': 'video/mp4',
+      'Content-Type': mimes[path.extname(resolved).toLowerCase()] ?? 'application/octet-stream',
       'Accept-Ranges': 'bytes',
       'Content-Length': end - start + 1,
       ...(range ? { 'Content-Range': `bytes ${start}-${end}/${stat.size}` } : {}),

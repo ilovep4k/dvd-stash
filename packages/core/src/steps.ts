@@ -162,13 +162,20 @@ async function mastersOwingMP4(projectPath: string): Promise<string[]> {
 }
 
 /** rip-choices.json has two dialects, like the scan records: this core
- *  writes {groups:[{label,from,to,performers}]}, the Mac's ripper writes
- *  {"t<N>": {boundaries:[...], ignoreFrom, performers}}. Both read back as
- *  groups — a hand-marked disc must not show "Rip 0 scenes" — and the Mac's
- *  keys are never clobbered on write. */
-export function choiceGroups(raw: any, mainTitle: number, chapterCount: number):
+ *  writes {title, ignoreFrom, groups:[{label,from,to,performers}]}, the
+ *  Mac's ripper writes {"t<N>": {boundaries:[...], ignoreFrom, performers}}.
+ *  Both read back as groups — a hand-marked disc must not show "Rip 0
+ *  scenes" — and the Mac's keys are never clobbered on write.
+ *
+ *  Groups are SCOPED to the title they were marked on: `title` names it, and
+ *  a legacy file without one means the main title — so boundaries set on
+ *  title 3 never silently apply to title 1. `mainTitle` defaults to `title`
+ *  for callers that only ever ask about the main title. */
+export function choiceGroups(raw: any, title: number, chapterCount: number,
+                             mainTitle: number = title):
     { label: string; from: number; to: number; performers: string[] }[] {
-  if (Array.isArray(raw?.groups) && raw.groups.length) {
+  if (Array.isArray(raw?.groups) && raw.groups.length
+      && (raw.title ?? mainTitle) === title) {
     return raw.groups.map((g: any, i: number) => ({
       label: g.label ?? `Scene ${i + 1}`,
       from: g.from ?? 1, to: g.to ?? chapterCount,
@@ -176,7 +183,7 @@ export function choiceGroups(raw: any, mainTitle: number, chapterCount: number):
         : g.performer ? [g.performer] : [],
     }));
   }
-  const t = raw?.[`t${mainTitle}`];
+  const t = raw?.[`t${title}`];
   const bounds: number[] = Array.isArray(t?.boundaries)
     ? [...t.boundaries].sort((a: number, b: number) => a - b) : [];
   if (!bounds.length) return [];
@@ -189,21 +196,26 @@ export function choiceGroups(raw: any, mainTitle: number, chapterCount: number):
   }));
 }
 
-/** Rip the main title: groups from rip-choices.json when the ripper has
+/** Rip the marked title: groups from rip-choices.json when the ripper has
  *  marked scene starts, else the whole title as one group. One disc pass
- *  either way. */
-export async function stepRipTitle(ctx: StepContext): Promise<string> {
+ *  either way. The title ripped is the one the CHOICES were made on
+ *  (choices.title, legacy files meaning the main title) — then the caller's
+ *  requested title, then the main title. */
+export async function stepRipTitle(ctx: StepContext,
+                                   requestedTitle?: number): Promise<string> {
   const disc = ctx.project.discs[0];
   if (!disc) return 'no disc to rip';
   const record = await readScan(ctx.project, disc.name);
   if (!record) return 'scan the disc first — the rip needs its title facts';
+  const choices = await readChoices(ctx.project);
+  const titleIndex = (typeof choices?.title === 'number' ? choices.title : undefined)
+    ?? requestedTitle ?? record.mainTitle;
   const main = (record.titles as ScanTitle[])
-    .find((t: ScanTitle) => t.index === record.mainTitle)
+    .find((t: ScanTitle) => t.index === titleIndex)
     ?? (record.titles as ScanTitle[])[0];
   if (!main) return 'the scan record lists no titles';
 
-  const choices = await readChoices(ctx.project);
-  const marked = choiceGroups(choices, main.index, main.chapters);
+  const marked = choiceGroups(choices, main.index, main.chapters, record.mainTitle);
   const groups: RipGroup[] = marked.length ? marked
     : [{ label: 'Full Title', from: 1, to: main.chapters, performers: [] }];
 

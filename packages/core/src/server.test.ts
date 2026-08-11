@@ -48,6 +48,30 @@ before(async () => {
   await fs.writeFile(path.join(root, '_DVD Stash', 'favorite-performers.md'),
                      '- Rin Adler\n');
 
+  // A collection CHILD carrying a Mac-written scan record: the real library
+  // is full of both, and both broke on first contact — the resolver joined
+  // folder onto root (missing every collection child) and the record reader
+  // assumed this core's own shape (chapters as a count, mainTitle).
+  const member = path.join(root, '! RIVER COLLECTION', 'River Road 9 - Ann Example');
+  await fs.mkdir(path.join(member, 'Metadata'), { recursive: true });
+  await fs.writeFile(path.join(member, 'RIVER_ROAD_9.iso'), 'iso');
+  await fs.writeFile(path.join(member, 'cover-front.jpg'), 'jpg');
+  await fs.writeFile(path.join(member, 'Metadata', 'scan-RIVER_ROAD_9.json'),
+    JSON.stringify({
+      disc: { bytes: 8251539456, kind: 'iso-pvd', label: 'RR9_DVD' },
+      mainFeature: 2,
+      source: 'RIVER_ROAD_9.iso',
+      titles: [
+        { index: 1, duration: 41, role: 'extra', reason: 'not the feature',
+          chapters: [{ index: 1, name: 'Chapter 1', duration: 16, start: 0 },
+                     { index: 2, name: 'Chapter 2', duration: 25, start: 16 }] },
+        { index: 2, duration: 5400, role: 'feature', reason: 'longest',
+          chapters: [{ index: 1, name: 'Sc_01', duration: 5400, start: 0 }] },
+      ],
+    }, null, 2));
+  // Library-support folders at the root are never projects.
+  await fs.mkdir(path.join(root, '_scans'), { recursive: true });
+
   const core = new Core({ roots: [root] });
   await core.reload();
   server = core.serve();
@@ -71,6 +95,34 @@ test('favouriteVia is derived on the server, delimited', async () => {
   const library = await (await fetch(`${base}/library`)).json() as any;
   const scene = library.projects[0].scenes[0];
   assert.equal(scene.favouriteVia, 'Rin Adler');
+});
+
+test('a Mac-written scan record reads back: titles, chapters, main, kind', async () => {
+  const key = encodeURIComponent('River Road 9 - Ann Example');
+  const titles = await (await fetch(`${base}/titles?key=${key}`)).json() as any;
+  const disc = titles.discs[0];
+  assert.equal(disc.scanned, true, JSON.stringify(disc));
+  assert.equal(disc.main, 2);                       // mainFeature, not mainTitle
+  assert.equal(disc.titles[0].chapters, 2);         // array → count, never concat
+  assert.deepEqual(disc.titles[0].chapterNames, ['Chapter 1', 'Chapter 2']);
+  assert.equal(disc.titles[0].kind, 'scene');       // role extra → Bonus Scene
+  assert.equal(disc.titles[1].kind, 'feature');
+  // And the /library summary is a sentence, not an [object Object] spill.
+  const library = await (await fetch(`${base}/library`)).json() as any;
+  const nine = library.projects.find((p: any) => p.key === 'River Road 9 - Ann Example');
+  assert.equal(nine.discSummary, '2 titles, 3 chapters');
+  assert.equal(nine.collection, '! RIVER COLLECTION');
+});
+
+test('a collection child serves its files — the folder is a lookup, not a join', async () => {
+  const res = await fetch(`${base}/cover?path=${
+    encodeURIComponent('River Road 9 - Ann Example/cover-front.jpg')}`);
+  assert.equal(res.status, 200);
+});
+
+test('underscore folders at the root are library support, not projects', async () => {
+  const library = await (await fetch(`${base}/library`)).json() as any;
+  assert.ok(!library.projects.some((p: any) => p.key === '_scans'));
 });
 
 test('the path guard refuses the sibling-prefix trap and dot-dot', async () => {

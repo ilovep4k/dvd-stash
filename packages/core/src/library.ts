@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { ScannedProject } from './scan.js';
 import { MovieMetadata, parseMetadata, creditedFavorite } from './metadata.js';
+import { normalizeScanRecord } from './steps.js';
 
 const VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'mov']);
 const MASTER_EXTENSIONS = new Set(['mkv']);
@@ -185,7 +186,10 @@ export async function composeProject(project: ScannedProject,
     breakdown: (meta?.scenes ?? []).map(s => ({
       number: s.number, performer: s.performer, detail: s.detail ?? s.performer,
     })),
-    cover: art.cover, artwork: art.artwork,
+    // Project-relative like every scene path — /cover resolves the first
+    // segment by project LOOKUP, so a bare basename resolves nowhere.
+    cover: art.cover ? `${project.folder}/${art.cover}` : '',
+    artwork: art.artwork.map(a => `${project.folder}/${a}`),
     added: project.added, modified: project.modified,
     scenes,
     metadataIssue: '',
@@ -209,8 +213,12 @@ async function readScanFacts(projectPath: string): Promise<ScanFacts> {
     if (!/^scan-.*\.json$/.test(entry)) continue;
     try {
       const record = JSON.parse(await fs.readFile(path.join(dir, entry), 'utf8'));
-      const titles = record.titles ?? [];
-      const chapters = titles.reduce((n: number, t: any) => n + (t.chapters ?? 0), 0);
+      // The Mac's records store chapters as ARRAYS — the normalizer reads
+      // both dialects; a raw `t.chapters` here once rendered
+      // "11 titles, 0[object Object],[object Object]…" on a real project.
+      const normalized = normalizeScanRecord(record);
+      const titles = normalized?.titles ?? [];
+      const chapters = titles.reduce((n: number, t) => n + t.chapters, 0);
       return {
         fpsClass: record.fpsClass ?? '',
         fieldCadence: record.fieldCadence ?? '',

@@ -149,11 +149,13 @@ export async function scanLibrary(root: string): Promise<ScannedProject[]> {
   const projects: ScannedProject[] = [];
   const rootEntries = await entries(root, true);   // the ROOT is loud
   for (const name of rootEntries.filter(e => e.isDirectory()).map(e => e.name)) {
-    if (SKIP_NAMES.has(name.toLowerCase())) continue;
+    // Underscore-prefixed folders are library support (_scans, _screens,
+    // _DVD Stash), never a film — wherever they turn up.
+    if (SKIP_NAMES.has(name.toLowerCase()) || name.startsWith('_')) continue;
     const child = path.join(root, name);
     if (name.startsWith('!') || name.startsWith('~')) {
       for (const member of await subdirNames(child)) {
-        if (CONVENTION_FOLDERS.has(member.toLowerCase())) continue;
+        if (CONVENTION_FOLDERS.has(member.toLowerCase()) || member.startsWith('_')) continue;
         projects.push(await scanProject(path.join(child, member), name));
       }
     } else {

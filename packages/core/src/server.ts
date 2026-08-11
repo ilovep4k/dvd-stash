@@ -11,7 +11,8 @@ import { scanLibrary, ScannedProject } from './scan.js';
 import { composeProject, readPreferred, isImagesFolder, ProjectPayload } from './library.js';
 import { JobQueue } from './jobs.js';
 import { Runner, spawnRunner } from './exec.js';
-import { stepScan, stepEncode, stepRipTitle, StepContext, safeName, probeCadence } from './steps.js';
+import { stepScan, stepEncode, stepRipTitle, StepContext, safeName, probeCadence,
+         normalizeScanRecord } from './steps.js';
 import { resolveVideoTS, planThumbs, generateThumbs, thumbPath } from './thumbs.js';
 import { ScraperDefinition, decodeDefinition, creditsDefinition, definitionFor,
          searchURL, searchIsReady, parseSearch, parseMovie, effectiveSlug } from './scraper.js';
@@ -138,6 +139,19 @@ export class Core {
    *  "Night Shift 34", and ".." must never survive resolution. */
   resolveLibraryPath(rel: string): string | null {
     if (!rel || rel.includes('\0')) return null;
+    // The wire names files as <project folder>/<path inside it>. The folder
+    // is looked up against the LOADED library, never string-joined onto a
+    // root: a collection child lives at <root>/<! collection>/<folder>, so
+    // the join misses every project inside a collection.
+    const slash = rel.indexOf('/');
+    if (slash > 0) {
+      const project = this.projects.find(p => p.folder === rel.slice(0, slash));
+      if (project) {
+        const resolved = path.resolve(project.path, rel.slice(slash + 1));
+        if (resolved.startsWith(project.path + path.sep)) return resolved;
+        return null;   // '..' walked out of the project — refuse, don't retry
+      }
+    }
     for (const root of this.options.roots) {
       const resolved = path.resolve(root, rel);
       if (resolved === root) return null;
@@ -161,7 +175,10 @@ export class Core {
   private async handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://x');
     const json = (status: number, payload: unknown) => {
-      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+      // no-store, or the browser heuristic-caches /library and the page
+      // keeps rendering a payload the server stopped serving days ago.
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8',
+                              'Cache-Control': 'no-store' });
       res.end(JSON.stringify(payload));
     };
 
@@ -173,7 +190,8 @@ export class Core {
     // Mutating routes are POST ONLY — a GET fires from any page's <img src>,
     // so a drive-by page could start an organize.
     const control = ['/step', '/title-kind', '/queue-clear', '/job-cancel',
-                     '/metadata-search', '/metadata-import', '/rip-masters'];
+                     '/metadata-search', '/metadata-import', '/rip-masters',
+                     '/scene-favorite'];
     if (control.includes(url.pathname)) {
       if (req.method !== 'POST') return json(405, { error: 'POST only' });
       if (this.options.remoteControl === false) return json(403, { error: 'remote control is off' });
@@ -193,6 +211,35 @@ export class Core {
         case '/queue-clear':
           this.queue.clearFinished();
           return json(200, { ok: true });
+        case '/scene-favorite': {
+          // The heart lands in the project's own scenes.json — the same file
+          // the Mac writes, keyed by the scene's basename-without-extension,
+          // which is how heartedScenes reads it back for /library.
+          const found = this.project(typeof body.key === 'string' ? body.key : null);
+          if (!found) return json(404, { ok: false, error: 'unknown project' });
+          const rel = typeof body.path === 'string' ? body.path : '';
+          const name = path.basename(rel).replace(/\.[^.]+$/, '');
+          if (!name) return json(400, { ok: false, error: 'path required' });
+          const on = body.on === true || body.on === 'true';
+          const file = path.join(found.scanned.path, 'scenes.json');
+          let names: string[] = [];
+          try {
+            const parsed = JSON.parse(await fs.readFile(file, 'utf8'));
+            names = Array.isArray(parsed) ? parsed
+              : Array.isArray(parsed?.favourites) ? parsed.favourites : [];
+          } catch { /* fresh */ }
+          const next = names.filter(n => n !== name);
+          if (on) next.push(name);
+          await fs.writeFile(file, JSON.stringify({ favourites: next }, null, 2));
+          // Recompose THIS project only — a full reload walks every project
+          // over SMB, ten seconds to save one heart.
+          const index = this.payloads.findIndex(p => p.key === found.payload.key);
+          if (index >= 0) {
+            this.payloads[index] = await composeProject(found.scanned,
+              { preferred: this.preferred });
+          }
+          return json(200, { ok: true, favourite: on });
+        }
         case '/job-cancel': {
           if (typeof body.id !== 'string') return json(400, { ok: false, error: 'id required' });
           this.queue.cancel(body.id);
@@ -268,8 +315,12 @@ export class Core {
             const results = parseSearch(page, credits, target);
             return json(200, { query, results, searchOn: target });
           } catch (error) {
-            return json(502, { searchOn: target,
-              error: String((error as Error)?.message ?? error) });
+            // A walled site is an EXPECTED answer, not a server fault — a 502
+            // makes the client throw and lose the searchOn URL that IS the
+            // fallback. 200 with the error and the URL to open by hand.
+            return json(200, { query, results: [], searchOn: target,
+              error: `the site refused the server (${String((error as Error)?.message ?? error)})`
+                + ' — open it yourself and import the page below' });
           }
         }
         case '/metadata-import': {
@@ -382,6 +433,37 @@ export class Core {
         if (!resolved) return json(404, { error: 'no such file' });
         return this.sendFile(res, resolved);
       }
+      case '/headshot': {
+        // Takes what the thing IS — a NAME — and looks it up: faces live in
+        // <root>/_DVD Stash/Performers as slugged filenames ("Lela Star" →
+        // lela-star.jpg), outside any project, so no path resolver applies.
+        const name = url.searchParams.get('name') ?? '';
+        const slug = name.toLowerCase().normalize('NFD')
+          .replace(/[̀-ͯ]/g, '')
+          .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+        if (!slug) return json(404, { error: 'no such face' });
+        for (const root of this.options.roots) {
+          for (const ext of ['jpg', 'jpeg', 'png', 'webp']) {
+            const face = path.join(root, '_DVD Stash', 'Performers', `${slug}.${ext}`);
+            if (await fs.stat(face).then(s => s.isFile()).catch(() => false)) {
+              return this.sendFile(res, face);
+            }
+          }
+        }
+        return json(404, { error: 'no such face' });
+      }
+      case '/scene-thumb': {
+        // A poster frame per scene MP4, decoded once and cached under the
+        // data dir — the library lives on a NAS, so the one ffmpeg pass is
+        // paid per scene ever, not per render.
+        const rel = url.searchParams.get('path') ?? '';
+        const source = this.resolveLibraryPath(rel);
+        if (!source || !this.options.dataDir) return json(404, { error: 'no such file' });
+        const still = path.join(this.options.dataDir, 'scene-stills',
+                                safeName(rel).slice(-180) + '.jpg');
+        await this.ensureStill(source, still);
+        return this.sendFile(res, still);
+      }
       default:
         return json(404, { error: 'unknown route', path: url.pathname });
     }
@@ -454,18 +536,23 @@ export class Core {
         scanned: record != null,
         main: record?.mainTitle ?? 0,
         active: true,
-        titles: (record?.titles ?? []).map((t: any) => ({
-          index: t.index ?? 0,
-          duration: t.duration ?? 0,
-          chapters: t.chapters ?? 0,
-          kind: choices?.kinds?.[String(t.index)] ?? t.kind ?? t.role ?? 'feature',
-          kindLabel: TITLE_KINDS.find(k =>
-              k.value === (choices?.kinds?.[String(t.index)] ?? t.kind ?? t.role))?.label
-            ?? (t.kindLabel ?? 'Main Title'),
-          role: t.role ?? 'feature',
-          roleReason: t.roleReason ?? '',
-          chapterNames: t.chapterNames ?? [],
-        })),
+        titles: (record?.titles ?? []).map((t: any) => {
+          // A Mac record stores the ROLE (feature/extra/junk); the Kind is
+          // derived on read, as the Mac itself does. 'extra' → Bonus Scene,
+          // the same default the Mac's TitleKind derivation lands on.
+          const roleKind = t.role === 'extra' ? 'scene' : t.role;
+          const kind = choices?.kinds?.[String(t.index)] ?? t.kind ?? roleKind ?? 'feature';
+          return {
+            index: t.index ?? 0,
+            duration: t.duration ?? 0,
+            chapters: t.chapters ?? 0,
+            kind,
+            kindLabel: TITLE_KINDS.find(k => k.value === kind)?.label ?? 'Main Title',
+            role: t.role ?? 'feature',
+            roleReason: t.roleReason ?? '',
+            chapterNames: t.chapterNames ?? [],
+          };
+        }),
       });
     }
     return discs;
@@ -477,8 +564,12 @@ export class Core {
       for (const entry of await fs.readdir(dir)) {
         if (!entry.startsWith('scan-') || !entry.endsWith('.json')) continue;
         try {
-          const record = JSON.parse(await fs.readFile(path.join(dir, entry), 'utf8'));
-          if (!disc || entry.includes(disc) || record.disc === disc) return record;
+          const record = normalizeScanRecord(
+            JSON.parse(await fs.readFile(path.join(dir, entry), 'utf8')));
+          if (!record) continue;
+          // The record's filename is safeName(disc)'s spelling, never the
+          // raw one — "110% Natural 17" is on disk as "scan-110- Natural 17".
+          if (!disc || entry.includes(safeName(disc)) || record.disc === disc) return record;
         } catch (error) {
           // A record that exists but won't parse is logged LOUDLY — silence
           // there costs a whole disc pass.
@@ -767,9 +858,37 @@ export class Core {
     createReadStream(resolved, { start, end }).pipe(res);
   }
 
+  // One decode per still even under a burst — a page render asks for every
+  // scene at once, and 13 concurrent ffmpegs against an SMB share is a
+  // stampede. The memo makes the burst wait on the first decode.
+  private stills = new Map<string, Promise<void>>();
+
+  private async ensureStill(source: string, still: string) {
+    if (await fs.stat(still).then(s => s.size > 500).catch(() => false)) return;
+    const pending = this.stills.get(still) ?? (async () => {
+      await fs.mkdir(path.dirname(still), { recursive: true });
+      const run = this.options.runner ?? spawnRunner;
+      // 45 s in for a real frame past any title card; a scene shorter than
+      // that falls back to its opening seconds.
+      for (const seek of ['45', '2']) {
+        await run('ffmpeg', ['-hide_banner', '-y', '-ss', seek, '-i', source,
+                             '-frames:v', '1', '-vf', 'scale=480:-2', still]);
+        if (await fs.stat(still).then(s => s.size > 500).catch(() => false)) return;
+        await fs.rm(still, { force: true });
+      }
+    })();
+    this.stills.set(still, pending);
+    try { await pending; } finally { this.stills.delete(still); }
+  }
+
   private async sendFile(res: http.ServerResponse, file: string) {
     const stat = await fs.stat(file).catch(() => null);
-    if (!stat?.isFile()) { res.writeHead(404); return res.end(); }
+    // The 404 must not be cacheable — a browser that heuristic-caches one
+    // keeps a cover broken long after the server can serve it.
+    if (!stat?.isFile()) {
+      res.writeHead(404, { 'Cache-Control': 'no-store' });
+      return res.end();
+    }
     const types: Record<string, string> = {
       '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png',
       '.gif': 'image/gif', '.webp': 'image/webp',
@@ -777,6 +896,9 @@ export class Core {
     res.writeHead(200, {
       'Content-Type': types[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
       'Content-Length': stat.size,
+      // Images may cache briefly — a cover is asked for once per row per
+      // render, and a five-minute window still lets fixes land same-session.
+      'Cache-Control': 'max-age=300',
     });
     createReadStream(file).pipe(res);
   }

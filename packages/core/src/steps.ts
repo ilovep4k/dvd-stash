@@ -60,6 +60,39 @@ export function safeName(name: string): string {
   return [...name].map(ch => /[\p{L}\p{N} _-]/u.test(ch) ? ch : '-').join('').trim();
 }
 
+/** Scan records come in TWO dialects — this core's own (chapters as a count,
+ *  mainTitle, disc as a string) and the Mac app's (chapters as an array of
+ *  {name,duration}, mainFeature, disc as {label,bytes}). "Scan once, ever"
+ *  is the promise the record exists to keep, so BOTH read back identically
+ *  and every reader goes through this one normalizer — a second reader with
+ *  its own shape guess is how "11 titles, 0[object Object]" shipped. */
+export function normalizeScanRecord(raw: any): {
+  disc: string; mainTitle: number;
+  titles: (ScanTitle & { role?: string; roleReason?: string; kind?: string })[];
+} | null {
+  const rawTitles = Array.isArray(raw?.titles) ? raw.titles : null;
+  if (!rawTitles || !rawTitles.length) return null;
+  const titles = rawTitles.map((t: any, i: number) => ({
+    index: t.index ?? i + 1,
+    duration: t.duration ?? 0,
+    chapters: Array.isArray(t.chapters) ? t.chapters.length : (t.chapters ?? 0),
+    chapterNames: Array.isArray(t.chapters)
+      ? t.chapters.map((c: any) => String(c?.name ?? ''))
+      : (t.chapterNames ?? []),
+    ...(t.role ? { role: t.role } : {}),
+    ...(t.reason ?? t.roleReason ? { roleReason: t.reason ?? t.roleReason } : {}),
+    ...(t.kind ? { kind: t.kind } : {}),
+  }));
+  const longest = titles.reduce((best: any, t: any) =>
+    t.duration > (best?.duration ?? 0) ? t : best, titles[0]);
+  return {
+    disc: typeof raw.disc === 'string' ? raw.disc
+      : String(raw.disc?.label ?? raw.source ?? ''),
+    mainTitle: raw.mainTitle ?? raw.mainFeature ?? longest?.index ?? 0,
+    titles,
+  };
+}
+
 export interface StepContext {
   project: ScannedProject;
   run: Runner;
@@ -168,8 +201,9 @@ async function readScan(project: ScannedProject, disc: string): Promise<any | nu
   for (const entry of await fs.readdir(dir).catch(() => [])) {
     if (!entry.startsWith('scan-') || !entry.endsWith('.json')) continue;
     try {
-      const record = JSON.parse(await fs.readFile(path.join(dir, entry), 'utf8'));
-      if (record.disc === disc || entry.includes(safeName(disc))) return record;
+      const record = normalizeScanRecord(
+        JSON.parse(await fs.readFile(path.join(dir, entry), 'utf8')));
+      if (record && (record.disc === disc || entry.includes(safeName(disc)))) return record;
     } catch { /* logged by the route */ }
   }
   return null;

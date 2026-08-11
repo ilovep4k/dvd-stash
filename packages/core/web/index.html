@@ -1153,8 +1153,8 @@ async function drawRipper() {
      + '<button class="btn primary" id="rgo">Rip ' + d.groups.length + ' scene'
      + (d.groups.length === 1 ? '' : 's') + '</button></div>';
   if (!d.thumbsReady) {
-    h += '<div class="note">Some chapter frames aren\'t decoded yet. Run Detect Scenes on the '
-       + 'Mac to fill them in. Chapters without a frame still work, they just show blank.</div>';
+    h += '<div class="note">Some chapter frames aren\'t decoded yet. Run Detect Scenes to '
+       + 'fill them in. Chapters without a frame still work, they just show blank.</div>';
   }
 
   // Chips. A scene start is marked, and everything after it up to the next

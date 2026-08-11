@@ -16,7 +16,7 @@ import { resolveVideoTS, planThumbs, generateThumbs, thumbPath } from './thumbs.
 import { ScraperDefinition, decodeDefinition, creditsDefinition, definitionFor,
          searchURL, searchIsReady, parseSearch, parseMovie, effectiveSlug } from './scraper.js';
 import { sourceRecord, renderSourceSection, upsertSourceSection,
-         renderFreshMetadata, definitionOrder } from './metadata-import.js';
+         renderFreshMetadata, definitionOrder, canonicalURL } from './metadata-import.js';
 
 /** The eleven kinds, value + label — they TRAVEL in the /titles payload so
  *  adding one here adds it to every client. */
@@ -254,31 +254,42 @@ export class Core {
             ? body.q : (found?.payload.title ?? '');
           const target = searchURL(query, credits);
           if (!target) return json(200, { error: 'the plugin cannot build a search URL' });
+          // searchOn travels in EVERY answer, including failures: when the
+          // site walls off the headless fetch, the human's own browser is the
+          // challenge-solving session — the page offers this URL in a new tab
+          // and takes the solved page back via /metadata-import { html }.
           try {
             const doFetch = this.options.fetcher ?? fetch;
             const page = await (await doFetch(target)).text();
             if (credits.search && !searchIsReady(page, credits.search)) {
-              return json(200, { query, results: [], error: 'the results page never rendered' });
+              return json(200, { query, results: [], searchOn: target,
+                error: 'the results page never rendered' });
             }
             const results = parseSearch(page, credits, target);
-            return json(200, { query, results });
+            return json(200, { query, results, searchOn: target });
           } catch (error) {
-            return json(502, { error: String((error as Error)?.message ?? error) });
+            return json(502, { searchOn: target,
+              error: String((error as Error)?.message ?? error) });
           }
         }
         case '/metadata-import': {
           const found = this.project(typeof body.key === 'string' ? body.key : null);
           if (!found) return json(404, { ok: false, error: 'unknown project' });
-          const pageURL = typeof body.url === 'string' ? body.url : '';
+          const pasted = typeof body.html === 'string' ? body.html : '';
+          // A pasted page (saved from the user's own browser, which passed
+          // whatever challenge the site set) names its own address via the
+          // canonical link — the URL a file save throws away.
+          let pageURL = typeof body.url === 'string' ? body.url : '';
+          if (!pageURL && pasted) pageURL = canonicalURL(pasted) ?? '';
           const definition = definitionFor(pageURL, this.definitions);
           if (!definition) {
-            return json(200, { ok: false,
-              error: `no installed plugin claims ${pageURL || 'that page'}` });
+            return json(200, { ok: false, error: pasted && !pageURL
+              ? 'the pasted page names no canonical URL — send the page address too'
+              : `no installed plugin claims ${pageURL || 'that page'}` });
           }
           try {
             const doFetch = this.options.fetcher ?? fetch;
-            const html = typeof body.html === 'string' && body.html
-              ? body.html : await (await doFetch(pageURL)).text();
+            const html = pasted || await (await doFetch(pageURL)).text();
             const movie = parseMovie(html, pageURL, definition);
             if (!movie || !movie.title) {
               return json(200, { ok: false,

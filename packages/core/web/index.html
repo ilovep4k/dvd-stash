@@ -476,7 +476,28 @@
       <input type="search" id="fq" placeholder="Title to search" style="flex:1">
       <button class="btn primary" id="fgo">Search</button>
     </div>
-    <div id="fres"><p class="muted">The Mac runs the search with its own browser session, then imports whichever you pick.</p></div>
+    <div id="fres"><p class="muted">The server searches and imports whichever you pick.</p></div>
+    <!-- The human fallback. Sites that wall off the server's fetch (challenge
+         pages, age gates) open fine in the user's OWN browser — so the flow
+         is: open the site in a new tab, find the movie page, save or copy it,
+         and hand the solved page back here. The server sniffs the URL from
+         the page's canonical link. An iframe can't do this (the sites refuse
+         framing) and a headless browser feed is a Chromium in the container
+         for a job the user's browser already does. -->
+    <details id="fpaste" style="margin-top:12px">
+      <summary class="muted" style="cursor:pointer">Site blocked the server? Import a page yourself</summary>
+      <p class="muted" style="margin:8px 0">
+        <a id="fopen" target="_blank" rel="noopener" style="display:none">Open the search on the site ↗</a>
+        <span id="fopenhint">Run a search first, then open it on the site,</span>
+        pick the right page, and bring it back: <b>File → Save Page As…</b> and drop the
+        .html here, or copy the page source and paste it.
+      </p>
+      <textarea id="fhtml" placeholder="Paste the page's HTML source here" style="width:100%;min-height:90px;background:var(--sunk);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:8px"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+        <input type="file" id="ffile" accept=".html,.htm,text/html" style="flex:1">
+        <button class="btn primary" id="fimport">Import Page</button>
+      </div>
+    </details>
   </div>
 </dialog>
 
@@ -1309,8 +1330,13 @@ async function showLog() {
 // here, so the two surfaces can't drift into doing the same job differently.
 // Mutations are POST so a drive-by page can't fire them with an <img>.
 async function post(route, params) {
-  const qs = new URLSearchParams({ token, ...params });
-  const r = await fetch(route + '?' + qs, { method: 'POST' });
+  // Params ride the JSON BODY, token the query — the server reads mutations
+  // from the body only, and a pasted page's HTML would never fit in a URL.
+  const r = await fetch(route + '?' + new URLSearchParams({ token }), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(params),
+  });
   let body = {};
   try { body = await r.json(); } catch (e) { body = { error: await r.text() }; }
   if (!r.ok) throw new Error(body.error || ('HTTP ' + r.status));
@@ -1330,7 +1356,7 @@ async function runStep(step, label) {
   if (!current) return;
   try {
     await post('/step', { key: current.key, step });
-    toast(label + ' started on the Mac');
+    toast(label + ' started on the server');
     pollQueue();
   } catch (e) { toast(label + ' failed: ' + e.message, 5000); }
 }
@@ -1419,7 +1445,7 @@ function renderQueue() {
   };
   if (el('qencode')) el('qencode').onclick = async () => {
     try { await post('/step', { key: (projects[0]||{}).key || '', step: 'encode-all' });
-          toast('Encoding the backlog on the Mac'); pollQueue(); }
+          toast('Encoding the backlog on the server'); pollQueue(); }
     catch (e) { toast('Could not start: ' + e.message, 5000); }
   };
   el('qlog').onclick = showLog;
@@ -1495,35 +1521,78 @@ function openFinder() {
   if (!current) return;
   el('ftitle').textContent = 'Find Metadata — ' + current.title;
   el('fq').value = current.title;
-  el('fres').innerHTML = '<p class="muted">Search runs on the Mac.</p>';
+  el('fres').innerHTML = '<p class="muted">The server searches; when the site blocks it, import a page yourself below.</p>';
+  el('fopen').style.display = 'none';
+  el('fopenhint').style.display = '';
+  el('fpaste').open = false;
+  el('fhtml').value = '';
   el('finder').showModal();
+}
+
+// searchOn arrives with every /metadata-search answer, failures included —
+// the user's own browser is the challenge-solving session the server lacks.
+function showSearchOn(r) {
+  if (!r || !r.searchOn) return;
+  const a = el('fopen');
+  a.href = r.searchOn;
+  a.style.display = '';
+  el('fopenhint').style.display = 'none';
+}
+
+async function importDone() {
+  toast('Metadata imported');
+  el('finder').close();
+  await reload();
+  const again = projects.find(p => p.key === current.key);
+  if (again) { current = again; renderDetail(); renderList(); }
 }
 
 async function runSearch() {
   const box = el('fres');
-  box.innerHTML = '<p class="muted">Searching on the Mac…</p>';
+  box.innerHTML = '<p class="muted">Searching…</p>';
   try {
     const r = await post('/metadata-search', { key: current.key, q: el('fq').value });
-    if (!r.results.length) { box.innerHTML = '<p class="muted">No matches — try a shorter title.</p>'; return; }
+    showSearchOn(r);
+    if (r.error) {
+      box.innerHTML = '<p class="muted">' + esc(r.error) + '</p>';
+      el('fpaste').open = true;   // the blocked path IS the paste path
+      return;
+    }
+    if (!(r.results || []).length) { box.innerHTML = '<p class="muted">No matches — try a shorter title.</p>'; return; }
     box.innerHTML = r.results.map((x, i) =>
       '<button class="res" data-i="' + i + '">' + esc(x.title)
       + (x.year ? ' <span class="rsub">(' + x.year + ')</span>' : '') + '</button>').join('');
     box.querySelectorAll('.res').forEach(btn => {
       btn.onclick = async () => {
         const pick = r.results[+btn.dataset.i];
-        box.innerHTML = '<p class="muted">Importing ' + esc(pick.title) + ' on the Mac…</p>';
+        box.innerHTML = '<p class="muted">Importing ' + esc(pick.title) + '…</p>';
         try {
-          await post('/metadata-import', { key: current.key, url: pick.url });
-          toast('Metadata imported');
-          el('finder').close();
-          await reload();
-          const again = projects.find(p => p.key === current.key);
-          if (again) { current = again; renderDetail(); renderList(); }
+          const imp = await post('/metadata-import', { key: current.key, url: pick.url });
+          if (imp.error) { box.innerHTML = '<p class="muted">Import failed: ' + esc(imp.error) + '</p>'; el('fpaste').open = true; return; }
+          await importDone();
         } catch (e) { box.innerHTML = '<p class="muted">Import failed: ' + esc(e.message) + '</p>'; }
       };
     });
-  } catch (e) { box.innerHTML = '<p class="muted">Search failed: ' + esc(e.message) + '</p>'; }
+  } catch (e) { box.innerHTML = '<p class="muted">Search failed: ' + esc(e.message) + '</p>'; el('fpaste').open = true; }
 }
+
+// The pasted-page import: the URL is recovered server-side from the page's
+// canonical link, so a Save Page As… file needs nothing typed alongside it.
+async function importPastedPage(html) {
+  const box = el('fres');
+  if (!html || !html.trim()) { box.innerHTML = '<p class="muted">Nothing to import — paste the page HTML or choose a saved .html file.</p>'; return; }
+  box.innerHTML = '<p class="muted">Importing the page…</p>';
+  try {
+    const imp = await post('/metadata-import', { key: current.key, html });
+    if (imp.error) { box.innerHTML = '<p class="muted">Import failed: ' + esc(imp.error) + '</p>'; return; }
+    await importDone();
+  } catch (e) { box.innerHTML = '<p class="muted">Import failed: ' + esc(e.message) + '</p>'; }
+}
+el('fimport').onclick = () => importPastedPage(el('fhtml').value);
+el('ffile').onchange = () => {
+  const file = el('ffile').files[0];
+  if (file) file.text().then(importPastedPage);
+};
 
 pollQueue();
 

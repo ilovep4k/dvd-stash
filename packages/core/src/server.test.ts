@@ -225,6 +225,30 @@ test('metadata search + import run through a plugin end to end', async () => {
     const md = await fs.readFile(path.join(root, 'River Road 1', 'metadata.md'), 'utf8');
     assert.ok(md.includes('## Sources'), 'sources section upserted');
     assert.ok(md.includes('# River Road 1'), 'the original heading survives');
+
+    // searchOn travels with every answer: when the site walls off the
+    // server's fetch, the human's own browser is the fallback session.
+    assert.ok(String(search.searchOn ?? '').includes('example.test'),
+      JSON.stringify(search));
+
+    // The human fallback end to end: a page saved from the user's own
+    // browser imports with NO url — the canonical link names the address
+    // the file save threw away.
+    const savedPage = '<link rel="canonical" href="https://www.example.test/m/1">'
+      + pages['https://www.example.test/m/1'];
+    const pasted = await (await fetch(`${metaBase}/metadata-import`, {
+      method: 'POST',
+      body: JSON.stringify({ key: 'River Road 1', html: savedPage }),
+    })).json() as any;
+    assert.equal(pasted.ok, true, JSON.stringify(pasted));
+
+    // And a paste with no canonical link fails with the reason, not a crash.
+    const blind = await (await fetch(`${metaBase}/metadata-import`, {
+      method: 'POST',
+      body: JSON.stringify({ key: 'River Road 1', html: '<h1>No links here</h1>' }),
+    })).json() as any;
+    assert.equal(blind.ok, false);
+    assert.ok(String(blind.error).includes('canonical'), JSON.stringify(blind));
   } finally {
     metaServer.close();
     await fs.rm(scrapers, { recursive: true, force: true });

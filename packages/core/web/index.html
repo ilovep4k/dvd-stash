@@ -23,12 +23,17 @@
     --line:#dcdce1;      /* separatorColor at light */
     --fg:#1d1d1f;        /* labelColor */
     --dim:#6e6e73;       /* secondaryLabelColor */
-    --sel:#0a5fd6;       /* selection fill / accent */
+    --sel:#5864fb;       /* the Mac's AccentColor asset — indigo, not system blue */
+    --gold:#b78c17;      /* ProjectRowView.gold — collection pills */
+    --pink:#ff2d55;      /* SwiftUI .pink — every favourite heart on the Mac */
     --chip:#eaeaef;      /* quaternary fill — pills, placeholders */
     --img:#e6e6ea;       /* where a picture will be, before it loads */
     --good:#1c7a41; --warn:#8a5a12; --bad:#c0342b;
   }
   * { box-sizing: border-box; }
+  /* SF-Symbol-alike inline SVGs — 1em, ride the text color. pointer-events off
+     so delegated click handlers always see the button, never the path inside. */
+  .ic { width:1em; height:1em; vertical-align:-.125em; flex:none; pointer-events:none; }
   html, body { height:100%; }
   body { margin:0; background:var(--bg); color:var(--fg); overflow:hidden;
          -webkit-text-size-adjust:100%;
@@ -65,7 +70,7 @@
   /* A selected sidebar row on macOS is a filled accent rectangle with white
      text — the label has to flip too, or it stays dark on blue. */
   .row.on { background:var(--sel); color:#fff; }
-  .row.on .rsub { color:#d8e4f7; }
+  .row.on .rsub { color:#dfe2fe; }
   .rthumb { width:34px; height:47px; flex:none; border-radius:4px; object-fit:cover;
             background:var(--img); }
   .rname { font-size:12.5px; line-height:1.3; overflow:hidden; text-overflow:ellipsis;
@@ -83,9 +88,11 @@
   .face img, .face .noface {
           width:44px; height:44px; border-radius:50%; object-fit:cover;
           background:var(--chip); display:grid; place-items:center; font-size:20px; }
+  .noface, span.performer-face { color:var(--dim); }  /* person.fill draws tertiary on the Mac */
   .face .wrap { position:relative; }
   .face .heart { position:absolute; right:-2px; bottom:-2px; font-size:11px;
-                 background:var(--bg); border-radius:50%; padding:1px 2px; }
+                 background:var(--bg); border-radius:50%; padding:2px;
+                 color:var(--pink); display:grid; place-items:center; }
   .cname { font-size:10.5px; line-height:1.25; text-align:center; word-break:break-word; }
   .face:hover .cname { text-decoration:underline; }
   /* "+N more" and "Also Starring" — <details>, so the fold costs no JS and no
@@ -112,8 +119,10 @@
   .splay { position:absolute; top:calc(50% - 30px); left:50%; transform:translate(-50%,-50%);
            width:38px; height:38px; border-radius:50%; background:#000a; color:#fff;
            display:grid; place-items:center; font-size:14px; }
-  .sfav { position:absolute; top:6px; right:8px; color:#ffcc45; font-size:15px;
-          text-shadow:0 1px 3px #000; }
+  /* A pink heart.fill, because that is what a favourite scene wears on the Mac
+     (FavoriteScenesView) — the yellow star was this page's invention. */
+  .sfav { position:absolute; top:6px; right:8px; color:var(--pink); font-size:15px;
+          filter:drop-shadow(0 1px 2px rgba(0,0,0,.7)); }
   .sinfo { display:block; padding:6px 8px; }
   .sname { display:block; font-size:12.5px; line-height:1.3; overflow:hidden;
            text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2;
@@ -182,7 +191,7 @@
              color:#3c3c43; border:none; cursor:pointer; font-family:inherit;
              appearance:none; -webkit-appearance:none; }
   .kindsel:hover { background:#dededf; }
-  .kindsel.feature { background:#d9e6fb; color:#1c4fa8; }
+  .kindsel.feature { background:#e4e6fe; color:#3a43d6; }
   .kindsel.junk { background:var(--sunk); color:var(--dim); }
 
   /* Images: a FLOW, not a grid, and that is the Mac's decision rather than a
@@ -217,9 +226,11 @@
   /* A box in the header grid rather than in the run below it — the grid's own
      gap does the spacing. */
   .box.inline { margin:0; }
+  /* The Mac's sectionBox label is `.title2.bold()` — a real heading in ink,
+     not an uppercase micro-label. The grey all-caps row was this page's own. */
   .boxhead { display:flex; align-items:center; gap:8px; padding:10px 14px;
-             border-bottom:1px solid var(--line); font-size:12px; font-weight:600;
-             color:var(--dim); text-transform:uppercase; letter-spacing:.05em; }
+             border-bottom:1px solid var(--line); font-size:16px; font-weight:700;
+             color:var(--fg); }
   .boxbody { padding:12px 14px; }
   .kv { display:flex; gap:10px; font-size:13px; padding:3px 0; }
   .kv b { color:var(--dim); font-weight:500; min-width:92px; flex:none; }
@@ -279,7 +290,7 @@
   .sdheart { background:none; border:0; padding:2px 4px; font-size:24px; line-height:1;
              color:var(--chip); cursor:pointer; flex:none; }
   .sdheart:hover { color:#d8b0bd; }
-  .sdheart.on, .sdheart.on:hover { color:#ff1b6d; }
+  .sdheart.on, .sdheart.on:hover { color:var(--pink); }
   .sdinfo { display:flex; gap:12px; margin-bottom:12px; align-items:flex-start; }
   .sdmeta { flex:1; }
   .sdname { font-size:16px; font-weight:600; margin-bottom:6px; }
@@ -291,13 +302,13 @@
   /* Actions + queue */
   .actions { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
   /* An AppKit push button: white face, hairline border, a shadow of one pixel. */
-  .btn { font-size:13px; padding:7px 14px; border-radius:8px; border:1px solid #c9c9ce;
+  .btn { font-size:13px; padding:5px 12px; border-radius:6px; border:1px solid #c9c9ce;
          background:#fff; color:var(--fg); cursor:pointer;
-         box-shadow:0 1px 1px rgba(0,0,0,.04); }
+         box-shadow:0 1px 1px rgba(0,0,0,.06); }
   .btn:hover:not(:disabled) { background:var(--hover); }
   .btn:disabled { opacity:.45; cursor:default; }
   .btn.primary { background:var(--sel); border-color:var(--sel); color:#fff; }
-  .btn.primary:hover:not(:disabled) { background:#0a54bd; }
+  .btn.primary:hover:not(:disabled) { background:#4750e0; }
   .btn.danger { background:#fff; border-color:#dfb3b0; color:var(--bad); }
   .btn.danger:hover:not(:disabled) { background:#fdf0ef; }
   /* Dark on purpose — a toast is a notification over the page, not part of it. */
@@ -329,7 +340,7 @@
   .chip img, .chip .nothumb { width:100%; aspect-ratio:4/3; object-fit:cover;
                               display:block; background:var(--img); }
   /* A scene START is the thing you're looking for, so it gets the colour. */
-  .chip.on { border-color:var(--sel); background:#e7f0ff; }
+  .chip.on { border-color:var(--sel); background:#eef0fe; }
   .chip.off { opacity:.4; }
   .cnum { display:inline-block; font-size:11px; color:var(--dim); margin-top:4px; }
   .chip.on .cnum { color:var(--sel); }
@@ -461,7 +472,7 @@
           <button id="dvdsToggle">DVDs</button>
           <button id="performersToggle">Performers</button>
         </div>
-        <button class="dots3" id="favoritesBtn" title="Favourite Scenes">&#8943;</button>
+        <button class="dots3" id="favoritesBtn" title="Favourite Scenes"><svg class="ic ic-more" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 1.8a8.2 8.2 0 1 1 0 16.4 8.2 8.2 0 0 1 0-16.4z"/><circle cx="7.4" cy="12" r="1.35"/><circle cx="12" cy="12" r="1.35"/><circle cx="16.6" cy="12" r="1.35"/></svg></button>
       </div>
     </div>
     <div id="list"></div>
@@ -482,7 +493,7 @@
 <dialog id="lightbox"><img id="lbimg" alt=""></dialog>
 
 <button class="qbtn" id="qbtn">Queue</button>
-<button class="qbtn bell" id="bbtn" hidden>&#9873; <span id="bcount"></span></button>
+<button class="qbtn bell" id="bbtn" hidden><svg class="ic ic-bell" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2.8a5.7 5.7 0 0 0-5.7 5.7v3.9l-1.6 3.1c-.4.8.1 1.7 1 1.7h12.6c.9 0 1.4-.9 1-1.7l-1.6-3.1V8.5A5.7 5.7 0 0 0 12 2.8z"/><path d="M9.7 18.7a2.4 2.4 0 0 0 4.6 0z"/></svg> <span id="bcount"></span></button>
 
 <dialog id="queue">
   <div class="head"><strong>Queue</strong><button class="x" id="qclose">&times;</button></div>
@@ -552,6 +563,36 @@ const api = (route, value, key = 'path') =>
 
 const esc = s => String(s).replace(/[&<>"]/g,
   c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+
+// The Mac draws SF Symbols; this page drew emoji, which render as whatever the
+// device's emoji font says a disc looks like. These are hand-traced equivalents
+// of the SAME symbols the Swift views name (opticaldisc, eye.slash,
+// ellipsis.circle, heart.fill, star.fill, bell, exclamationmark.triangle.fill…)
+// so both surfaces show one icon language. currentColor, so every existing
+// colour rule keeps working.
+const ICONS = {
+  disc: '<path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 7.2a2.8 2.8 0 1 1 0 5.6 2.8 2.8 0 0 1 0-5.6z"/>',
+  eye: '<path fill-rule="evenodd" d="M12 5.5c-4.9 0-8.9 3.4-10.4 6.5 1.5 3.1 5.5 6.5 10.4 6.5s8.9-3.4 10.4-6.5C20.9 8.9 16.9 5.5 12 5.5zm0 10.7a4.2 4.2 0 1 1 0-8.4 4.2 4.2 0 0 1 0 8.4z"/><circle cx="12" cy="12" r="2.2"/>',
+  eyeslash: '<path fill-rule="evenodd" d="M12 5.5c-4.9 0-8.9 3.4-10.4 6.5 1.5 3.1 5.5 6.5 10.4 6.5s8.9-3.4 10.4-6.5C20.9 8.9 16.9 5.5 12 5.5zm0 10.7a4.2 4.2 0 1 1 0-8.4 4.2 4.2 0 0 1 0 8.4z"/><circle cx="12" cy="12" r="2.2"/><path d="M4.2 2.8l16 17.4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/>',
+  more: '<path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 1.8a8.2 8.2 0 1 1 0 16.4 8.2 8.2 0 0 1 0-16.4z"/><circle cx="7.4" cy="12" r="1.35"/><circle cx="12" cy="12" r="1.35"/><circle cx="16.6" cy="12" r="1.35"/>',
+  bell: '<path d="M12 2.8a5.7 5.7 0 0 0-5.7 5.7v3.9l-1.6 3.1c-.4.8.1 1.7 1 1.7h12.6c.9 0 1.4-.9 1-1.7l-1.6-3.1V8.5A5.7 5.7 0 0 0 12 2.8z"/><path d="M9.7 18.7a2.4 2.4 0 0 0 4.6 0z"/>',
+  heart: '<path d="M12 20.7C9.2 18.9 2.6 14.2 2.6 9.3 2.6 6.4 4.8 4.3 7.4 4.3c1.9 0 3.6 1 4.6 2.8 1-1.8 2.7-2.8 4.6-2.8 2.6 0 4.8 2.1 4.8 5 0 4.9-6.6 9.6-9.4 11.4z"/>',
+  star: '<path d="M12 2.6l2.8 5.9 6.4.8-4.7 4.4 1.2 6.3L12 17l-5.7 3 1.2-6.3L2.8 9.3l6.4-.8z"/>',
+  play: '<path d="M8.2 5.2v13.6c0 .9 1 1.4 1.7.9l10.4-6.8c.7-.4.7-1.4 0-1.8L9.9 4.3c-.7-.5-1.7 0-1.7.9z"/>',
+  folder: '<path d="M2.5 6.2c0-1 .8-1.7 1.7-1.7h5l2 2h8.6c1 0 1.7.8 1.7 1.7v9.6c0 1-.8 1.7-1.7 1.7H4.2c-1 0-1.7-.8-1.7-1.7V6.2z"/>',
+  photo: '<path fill-rule="evenodd" d="M4 4.8h16c1 0 1.8.8 1.8 1.8v10.8c0 1-.8 1.8-1.8 1.8H4c-1 0-1.8-.8-1.8-1.8V6.6c0-1 .8-1.8 1.8-1.8zm0 1.8v10.8h16V6.6H4z"/><circle cx="8.6" cy="9.6" r="1.5"/><path d="M5.4 16.3l4-4.2 2.7 2.8 3-3.4 3.5 4.8z"/>',
+  person: '<circle cx="12" cy="8.2" r="4"/><path d="M4.2 20.2c.5-3.8 3.8-6 7.8-6s7.3 2.2 7.8 6z"/>',
+  check: '<path d="M4.8 12.6l4.6 4.7L19.2 6.4" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  warn: '<path fill-rule="evenodd" d="M10.4 3.7c.7-1.3 2.5-1.3 3.2 0l8 14.3c.7 1.2-.2 2.8-1.6 2.8H4c-1.4 0-2.3-1.6-1.6-2.8l8-14.3zM12 8.6c.6 0 1 .5 1 1l-.2 4.1a.8.8 0 0 1-1.6 0L11 9.6c0-.5.4-1 1-1zm0 8.9a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4z"/>',
+  chevR: '<path d="M9.2 5.4l6.6 6.6-6.6 6.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  chevD: '<path d="M5.4 9.2l6.6 6.6 6.6-6.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  chevL: '<path d="M14.8 5.4l-6.6 6.6 6.6 6.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+  arrowUR: '<path d="M7 17L17 7M9.2 7H17v7.8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+  xmarkC: '<path fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM8.6 7.4L12 10.8l3.4-3.4 1.2 1.2-3.4 3.4 3.4 3.4-1.2 1.2-3.4-3.4-3.4 3.4-1.2-1.2 3.4-3.4-3.4-3.4z"/>',
+};
+const ic = (name, cls) =>
+  '<svg class="ic ic-' + name + (cls ? ' ' + cls : '')
+  + '" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">' + ICONS[name] + '</svg>';
 const size = b => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB';
 const when = t => t ? new Date(t * 1000).toLocaleDateString() : '';
 
@@ -652,7 +693,7 @@ function renderList() {
     row.innerHTML = thumb +
       '<div style="min-width:0"><div class="rname">' + esc(p.title) + '</div>' +
       '<div class="rsub">'
-        + (p.organized ? '<span class="rowtick" title="Organized">&#10003;</span> ' : '')
+        + (p.organized ? '<span class="rowtick" title="Organized">' + ic('check') + '</span> ' : '')
         + esc(subtitle(p)) + '</div></div>';
     row.onclick = () => select(p);
     frag.appendChild(row);
@@ -725,6 +766,9 @@ window.addEventListener('popstate', () => { if (pushed > 0) pushed--; applyRoute
 // own buttons run their handlers first (element onclick fires before this
 // bubbled listener), then the menu folds — a tap always does one thing.
 el('scrim').onclick = () => document.body.classList.remove('menuopen');
+// The Mac's close button is xmark.circle.fill. The dialog heads are static
+// HTML, which can't call ic(), so they get their symbol once at boot.
+document.querySelectorAll('button.x').forEach(b => { b.innerHTML = ic('xmarkC'); });
 document.addEventListener('click', e => {
   const mm = document.getElementById('mmenu');
   if (mm && mm.classList.contains('open') && !(e.target.closest && e.target.closest('#mMore')))
@@ -763,8 +807,8 @@ function faces(names, pics, pref) {
     + (pics.has(n)
         ? '<img class="' + (blurToggle.checked ? 'blur' : '') + '" loading="lazy" alt=""'
           + ' src="' + api('/headshot', n, 'name') + '">'
-        : '<span class="noface">&#128100;</span>')
-    + (pref.has(n.toLowerCase()) ? '<span class="heart">&#10084;&#65039;</span>' : '')
+        : '<span class="noface">' + ic('person') + '</span>')
+    + (pref.has(n.toLowerCase()) ? '<span class="heart">' + ic('heart') + '</span>' : '')
     + '</span>'
     + '<span class="cname">' + esc(n) + '</span></button>').join('') + '</div>';
 }
@@ -818,7 +862,7 @@ function renderDetail() {
         '<button class="btn" data-step="scan">Scan Disc</button>',
         '<button class="btn" data-step="scrape-all">Scrape All</button>',
         '<button class="btn" data-act="find">Find Metadata'
-          + (p.noBreakdown ? ' &#9888;' : '') + '</button>',
+          + (p.noBreakdown ? ' ' + ic('warn') : '') + '</button>',
         '<button class="btn" data-step="scenes">Detect Scenes</button>',
         '<button class="btn" data-step="rip-all">Rip All Titles</button>',
         '<button class="btn" data-step="rip-title">Rip Main Title</button>',
@@ -829,11 +873,13 @@ function renderDetail() {
   ].filter(Boolean);
 
   let html = '<div id="mhead">'
-        + '<button class="mico" id="mLib" title="Library">&#128192;</button>'
+        + '<button class="mico" id="mLib" title="Library">' + ic('disc') + '</button>'
         + '<div class="mtitle">' + esc(p.title) + '</div>'
         + '<button class="mico' + (blurToggle.checked ? ' on' : '') + '" id="mEye"'
-        + ' title="' + (blurToggle.checked ? 'Show' : 'Hide') + ' covers">&#128065;&#65039;</button>'
-        + '<button class="mico" id="mMore" title="Actions">&#8943;</button>'
+        + ' title="' + (blurToggle.checked ? 'Show' : 'Hide') + ' covers">'
+        // eye when showing, eye.slash when blurred — ContentView's exact pair.
+        + ic(blurToggle.checked ? 'eyeslash' : 'eye') + '</button>'
+        + '<button class="mico" id="mMore" title="Actions">' + ic('more') + '</button>'
         + '<div class="mmenu" id="mmenu">'
         + '<button data-step="full">Organize</button>' + more.join('')
         + '</div></div>';
@@ -858,7 +904,7 @@ function renderDetail() {
   // it in different places relative to the title, and the grid decides which.
   html += '<div class="castcol">' + starringBox(p) + '</div>';
   html += '<div class="dmeta"><h2>' + esc(p.title)
-        + (p.organized ? ' <span class="orgtick" title="Folder is organized">&#10003;</span>' : '')
+        + (p.organized ? ' <span class="orgtick" title="Folder is organized">' + ic('check') + '</span>' : '')
         + '</h2>';
   // Preferred names only. The full cast is in Metadata; this line is for the
   // people being tracked, so it stays short enough to actually read.
@@ -918,14 +964,14 @@ function renderDetail() {
       '<button class="scard" data-scene="' + i + '" data-path="' + esc(s.path) + '">'
       + '<img loading="lazy" alt="" class="' + (blurToggle.checked ? 'blur' : '') + '"'
       + ' src="' + api('/scene-thumb', s.path) + '">'
-      + '<span class="splay">&#9654;</span>'
+      + '<span class="splay">' + ic('play') + '</span>'
       // Both ways a scene is a favourite, drawn identically — that is the Mac's
       // rule, not an oversight: a disc where every scene stars somebody you
       // starred should look like it. Which way it got here is in the tooltip,
       // because only the explicit one can be un-hearted.
       + (s.favourite || s.favouriteVia
          ? '<span class="sfav" title="' + esc(s.favourite ? 'A favourite'
-              : 'Stars ' + s.favouriteVia) + '">&#9733;</span>' : '')
+              : 'Stars ' + s.favouriteVia) + '">' + ic('heart') + '</span>' : '')
       + '<span class="sinfo"><span class="sname">' + esc(s.name) + '</span>'
       + '<span class="rsub">' + size(s.bytes) + '</span></span></button>').join('')
       + '</div>';
@@ -1064,12 +1110,12 @@ function renderImages(folders, sub) {
     const pics = (f.entries || []).filter(e => !e.dir);
     const tiles = (f.entries || []).map(e => e.dir
       ? '<button class="imgfolder" data-sub="' + esc(e.sub) + '">'
-        + '<span style="font-size:18px">&#128193;</span><span>' + esc(e.name) + '</span></button>'
+        + '<span style="font-size:18px;color:#4a90d9">' + ic('folder') + '</span><span>' + esc(e.name) + '</span></button>'
       : '<img loading="lazy" class="imgpic' + (blurToggle.checked ? ' blur' : '')
         + '" alt="' + esc(e.name) + '" title="' + esc(e.name) + '"'
         + ' data-f="' + fi + '" data-i="' + pics.indexOf(e) + '"'
         + ' src="' + api('/cover', e.path) + '">').join('');
-    return (inside ? '<button class="imgback" data-sub="">&#8249; Back</button>' : '')
+    return (inside ? '<button class="imgback" data-sub="">' + ic('chevL') + ' Back</button>' : '')
       + (folders.length > 1 || inside ? '<div class="rsub">' + esc(f.name) + '</div>' : '')
       + '<div class="imgflow">' + (tiles || '<span class="muted">Empty</span>') + '</div>';
   }).join('<div style="height:12px"></div>');
@@ -1135,7 +1181,8 @@ async function loadTitles(p) {
                         : ' · not scanned') + '</span></div>';
       const rows = disc.titles.map(t =>
         '<div class="title"' + (t.kind === 'junk' ? ' style="opacity:.55"' : '') + '>'
-        + '<span class="snum">' + t.index + (t.index === disc.main ? '★' : '') + '</span>'
+        // star.fill is TitleKind.feature's own symbol on the Mac.
+        + '<span class="snum">' + t.index + (t.index === disc.main ? ic('star') : '') + '</span>'
         + '<span style="flex:1">' + hhmm(t.duration) + ' · ' + t.chapters + ' chapters'
         // What this title IS, in the Mac's one list — and, as on the Mac, the
         // pill is also the control that changes it. The options come from the
@@ -1328,14 +1375,14 @@ async function renderTree(p) {
       if (e.dir) {
         const open = treeOpen.has(e.sub);
         out.push('<button class="frow" ' + pad + ' data-dir="' + esc(e.sub) + '">'
-          + '<span class="fchev">' + (open ? '&#9662;' : '&#9656;') + '</span>'
+          + '<span class="fchev">' + ic(open ? 'chevD' : 'chevR') + '</span>'
           + '<span class="fname">' + esc(e.name) + '</span></button>');
         if (open) out = out.concat(await rows(e.sub, depth + 1));
       } else {
         const kind = VID.includes(e.ext) ? 'vid' : IMG.includes(e.ext) ? 'img' : '';
         out.push('<button class="frow' + (kind ? ' act' : '') + '" ' + pad
           + ' data-' + (kind || 'none') + '="' + esc(e.path) + '" data-name="' + esc(e.name) + '">'
-          + '<span class="fchev">' + (kind === 'vid' ? '&#9654;' : kind === 'img' ? '&#9635;' : '&#183;') + '</span>'
+          + '<span class="fchev">' + (kind === 'vid' ? ic('play') : kind === 'img' ? ic('photo') : '&#183;') + '</span>'
           + '<span class="fname">' + esc(e.name) + '</span>'
           + '<span class="rsub">' + (e.bytes ? size(e.bytes) : '') + '</span></button>');
       }
@@ -1375,7 +1422,7 @@ async function showLog() {
   try {
     const r = await fetch(api('/log'));
     const d = await r.json();
-    b.innerHTML = '<div style="margin-bottom:10px"><button class="btn" id="backQueue">← Queue</button></div>'
+    b.innerHTML = '<div style="margin-bottom:10px"><button class="btn" id="backQueue">' + ic('chevL') + ' Queue</button></div>'
       + d.entries.slice().reverse().map(e =>
         '<div class="logline ' + e.level + '">' + esc(e.message) + '</div>').join('');
     el('backQueue').onclick = renderQueue;
@@ -1551,7 +1598,7 @@ function renderNotices() {
     }
     html += '<button class="nrow" data-key="' + esc(n.key) + '">'
           + '<span style="flex:1">' + esc(n.project) + '</span>'
-          + '<span class="nkind">&#8250;</span></button>';
+          + '<span class="nkind">' + ic('chevR') + '</span></button>';
   }
   b.innerHTML = html;
   b.querySelectorAll('.nrow[data-key]').forEach(x => {
@@ -1680,11 +1727,11 @@ function renderPerformers() {
     row.innerHTML = (p.hasHeadshot
         ? '<img class="performer-face' + (blurToggle.checked ? ' blur' : '')
           + '" loading="lazy" alt="" src="' + api('/headshot', p.name, 'name') + '">'
-        : '<span class="performer-face">&#128100;</span>')
+        : '<span class="performer-face">' + ic('person') + '</span>')
       + '<div style="min-width:0"><div class="performer-name">' + esc(p.name) + '</div>'
       + '<div class="performer-films">' + p.films
       + (p.films === 1 ? ' film' : ' films') + '</div></div>'
-      + (p.iafdLink ? '<button class="performer-iafd" title="View person page">&#8599;</button>' : '');
+      + (p.iafdLink ? '<button class="performer-iafd" title="View person page">' + ic('arrowUR') + '</button>' : '');
     row.onclick = () => filterBy(p.name);
     const link = row.querySelector('.performer-iafd');
     if (link) {
@@ -1761,8 +1808,8 @@ function renderFavorites() {
     html += '<button class="scard" data-path="' + esc(item.path) + '">'
       + '<img loading="lazy" alt="" class="' + (blurToggle.checked ? 'blur' : '') + '"'
       + ' src="' + api('/scene-thumb', item.path) + '">'
-      + '<span class="splay">&#9654;</span>'
-      + (item.starred ? '<span class="sfav">&#9733;</span>' : '')
+      + '<span class="splay">' + ic('play') + '</span>'
+      + (item.starred ? '<span class="sfav">' + ic('heart') + '</span>' : '')
       + '<span class="sinfo"><span class="sname">' + esc(item.name) + '</span>'
       + '<span class="rsub">' + esc(item.project) + via + '</span></span></button>';
   }
@@ -1861,7 +1908,7 @@ function renderSceneDetails(d, path) {
        + '</div>'
        + '<button class="sdheart' + (d.favourite ? ' on' : '') + '" data-path="' + esc(path)
        + '" data-key="' + esc(d.projectKey) + '" title="' + (d.favourite ? 'Remove from' : 'Add to')
-       + ' favorites">&#9829;</button></div>';
+       + ' favorites">' + ic('heart') + '</button></div>';
 
   sdb.innerHTML = html;
 
@@ -1918,7 +1965,7 @@ function renderSceneDetails(d, path) {
           if (on && !star) {
             const add = document.createElement('span');
             add.className = 'sfav';
-            add.textContent = '★';
+            add.innerHTML = ic('heart');
             card.appendChild(add);
           } else if (!on && star) {
             star.remove();

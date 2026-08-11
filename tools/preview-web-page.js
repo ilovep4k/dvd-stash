@@ -2,14 +2,13 @@
 //
 // Serve the embedded web viewer against fake data, so it can be LOOKED AT.
 //
-// The page lives inside a Swift string with no build step, and the real server
-// only runs when the Mac app is unlocked — so the usual way to see a CSS change
-// is to unlock the Mac, launch the app, turn remote access on and reach for a
-// phone. That is too much friction to iterate on a layout, and the alternative
+// The page has no build step and the real server only runs against a real
+// library — so the usual way to see a CSS change is to point a phone at the
+// NAS. That is too much friction to iterate on a layout, and the alternative
 // is editing colours blind.
 //
 // check-web-page.js proves the page WORKS. This one shows what it LOOKS like.
-// Same extraction, so neither can drift from the file that ships.
+// Same file, so neither can drift from the copy that ships.
 //
 //   node tools/preview-web-page.js            # fixtures, port 8788
 //   node tools/preview-web-page.js lib.json   # a real /library payload
@@ -18,17 +17,17 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 
-const SWIFT = path.join(__dirname, '..', 'DVDtoMP4', 'DVDtoMP4', 'Services', 'LibraryServer.swift');
+// The canonical page — the copy the server ships. The frozen Swift extraction
+// already bit once: the checker validated LibraryServer.swift for weeks while
+// edits landed here. Do not point this back at the Swift file.
+const PAGE = path.join(__dirname, '..', 'packages', 'core', 'web', 'index.html');
 const PORT = +(process.env.PORT || 8788);
 
 // Re-read PER REQUEST, not once at startup. The whole job of this harness is
 // to see an edit; a cached copy means reload shows the previous version, and
 // the CSS you are staring at is one you already changed.
 function readPage() {
-  const src = fs.readFileSync(SWIFT, 'utf8');
-  const page = (src.match(/private static let webPage = #"""\r?\n([\s\S]*?)\r?\n"""#/) || [])[1];
-  if (!page) throw new Error('could not find webPage in LibraryServer.swift');
-  return page;
+  return fs.readFileSync(PAGE, 'utf8');
 }
 readPage();   // fail at startup rather than on the first request
 

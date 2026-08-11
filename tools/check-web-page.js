@@ -266,6 +266,10 @@ const want = {
   'scene card': 'class="scard"',
   'scene thumbnail request': '/scene-thumb?',
   'favourite star': 'class="sfav"',
+  // Icons are the Mac's SF-symbol equivalents drawn as inline SVG — an emoji
+  // here means a site regressed to the device's emoji font.
+  'header collection symbol': 'ic-disc',
+  'favourite drawn as heart.fill': 'ic-heart',
   'Source box': 'id="srcbody"',
   'scene card carries its path': 'data-path=',
 };
@@ -335,7 +339,7 @@ check(r.performers.includes('3 films') && r.performers.includes('1 film'),
       'performers: film count agrees in number with itself');
 // A performer with no headshot is the common case, not an edge one.
 check((r.performers.match(/performer-face/g) || []).length === 3
-      && r.performers.includes('&#128100;'),
+      && r.performers.includes('ic-person'),
       'performers: someone with no face still gets a row');
 check((r.performers.match(/performer-iafd/g) || []).length === 1,
       'performers: the IAFD link appears only where there is one');

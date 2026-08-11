@@ -111,6 +111,9 @@ async function masterCount(projectPath: string): Promise<number> {
 async function coverArt(projectPath: string): Promise<{ cover: string; artwork: string[] }> {
   const entries = await listDir(projectPath);
   const covers = entries.filter(e => /^cover-(front|back)\.[a-z]+$/i.test(e));
+  // Directory order is alphabetical, and "back" sorts before "front" — the
+  // viewer's deck opens on artwork[0], which put the back cover first.
+  covers.sort((a, b) => Number(/back/i.test(a)) - Number(/back/i.test(b)));
   const front = covers.find(e => /front/i.test(e)) ?? '';
   return { cover: front, artwork: covers };
 }

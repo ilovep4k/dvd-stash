@@ -159,6 +159,13 @@
   /* Detail */
   .empty { display:grid; place-items:center; height:100%; color:var(--dim); padding:24px;
            text-align:center; }
+  .recovery { max-width:420px; }
+  .recovery h2 { color:var(--fg); font-size:18px; margin:0 0 8px; }
+  .recovery p { margin:0 0 12px; }
+  .recovery code { color:var(--fg); }
+  .recovery-form { display:flex; gap:8px; margin-top:14px; }
+  .recovery-form input { min-width:0; flex:1; padding:8px; border:1px solid var(--line); border-radius:7px; }
+  .recovery-form button { border:0; border-radius:7px; background:var(--sel); color:#fff; padding:8px 12px; cursor:pointer; }
   /* A grid, not a flex row, because the three blocks want DIFFERENT orders on
      the two shapes and only one of them may exist in the DOM.
        wide   — poster left, title right, cast under the poster
@@ -651,12 +658,45 @@ const lightbox = el('lightbox'), lbimg = el('lbimg');
 blurToggle.checked = localStorage.getItem('blur') === '1';
 sortSel.value = localStorage.getItem('sort') || 'name';
 
+function recovery(title, body, form) {
+  emptyEl.innerHTML = '<div class="recovery"><h2>' + esc(title) + '</h2><p>' + body + '</p>' + (form || '') + '</div>';
+}
+
+function showAccessLink() {
+  recovery('Access link required',
+    'This server is protected. Paste the complete access link supplied by its deployment, or enter its token below.',
+    '<form class="recovery-form" id="accessForm"><input id="accessLink" type="text" autocomplete="off" placeholder="Access link or token" aria-label="Access link or token"><button>Connect</button></form>');
+  el('accessForm').onsubmit = event => {
+    event.preventDefault();
+    const value = el('accessLink').value.trim();
+    if (!value) return;
+    let next;
+    try {
+      const link = new URL(value);
+      const supplied = link.searchParams.get('token');
+      if (!supplied) throw new Error('no token');
+      next = location.pathname + '?token=' + encodeURIComponent(supplied) + link.hash;
+    } catch {
+      next = location.pathname + '?token=' + encodeURIComponent(value) + location.hash;
+    }
+    location.replace(next);
+  };
+}
+
+function showEmptyLibrary() {
+  recovery('No library data found',
+    'No projects were found in the configured source. In Portainer, set <code>STASH_LIBRARY_HOST</code> to the host directory containing the project folders, then redeploy this stack.',
+    '<form class="recovery-form" id="reloadForm"><button>Reload</button></form>');
+  el('reloadForm').onsubmit = event => { event.preventDefault(); reload(); };
+}
+
 async function reload() {
   try {
     const r = await fetch(api('/library'));
     if (!r.ok) throw r.status;
     projects = (await r.json()).projects || [];
     renderList();
+    if (!projects.length) { showEmptyLibrary(); return; }
     // A link straight to a title works: the list has to exist first, so the
     // route is applied here rather than at parse time.
     applyRoute();
@@ -664,9 +704,8 @@ async function reload() {
     // badge can never disagree with the list under it.
     loadNotices();
   } catch (e) {
-    emptyEl.textContent = e === 401
-      ? 'Bad token: copy the link again from the Mac.'
-      : 'Could not reach the library (' + e + ').';
+    if (e === 401) showAccessLink();
+    else recovery('Could not reach the library', 'The server returned error ' + esc(e) + '. Check that it is running, then try again.');
   }
 }
 reload();

@@ -1,0 +1,22 @@
+# Portainer stack for DVD Stash. Deploy this file from the Git repository with
+# compose path `deploy/portainer-compose.yml` so the repository root remains
+# available as the Docker build context.
+#
+# First deployment is deliberately browse-only: it cannot modify the film
+# library. Set STASH_READONLY=0 and remove `:ro` only after verifying the
+# container against a copy or approving writes to the library.
+services:
+  dvd-stash:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "${STASH_PORT:-8791}:8790"
+    volumes:
+      - "${STASH_LIBRARY_HOST:-/mnt/DVD/DVDISO}:/library:ro"
+      - "${STASH_CONFIG_HOST:-/home/scruffy/Docker/dvd-stash-test-data}:/config"
+    environment:
+      STASH_LIBRARY: /library
+      STASH_TOKEN: "${STASH_TOKEN:?Set STASH_TOKEN in the Portainer stack variables}"
+      STASH_READONLY: "${STASH_READONLY:-1}"
+    restart: unless-stopped
